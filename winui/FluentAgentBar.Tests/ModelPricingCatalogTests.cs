@@ -34,6 +34,11 @@ public sealed class ModelPricingCatalogTests
     [InlineData("gpt-5.6-sol", 4.00, 0.40)]
     [InlineData("gpt-5.6-terra", 2.00, 0.20)]
     [InlineData("openai/GPT-5.5-2026-01-02", 5.00, 0.50)]
+    [InlineData("claude-fable-5-2", 8.00, 0.20)]
+    [InlineData("claude-haiku-5-5", 0.10, 0.01)]
+    [InlineData("gpt-6.1-sol", 2.00, 0.10)]
+    [InlineData("gpt-6.1-terra", 1.00, 0.05)]
+    [InlineData("codex-auto-review", 2.50, 0.25)]
     public void TryGetPricing_BuiltInTablePicksTheMostSpecificPrefix(string model, double input, double cacheRead)
     {
         Assert.True(ModelPricingCatalog.BuiltIn.TryGetPricing(model, out ModelPricing? pricing));

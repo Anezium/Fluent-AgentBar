@@ -8,6 +8,8 @@ public sealed class AppConfigStoreTests
     [InlineData("claude", "claude")]
     [InlineData(" Claude ", "claude")]
     [InlineData("codex", "codex")]
+    [InlineData("opencodego", "opencodego")]
+    [InlineData("OpenCode Go", "opencodego")]
     [InlineData("unknown", "codex")]
     [InlineData("", "codex")]
     [InlineData(null, "codex")]
