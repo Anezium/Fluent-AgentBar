@@ -313,6 +313,12 @@
                                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                             Text="{x:Bind ResetsText}"
                                                                             Visibility="{x:Bind ResetsVisibility}" />
+                                                                        <TextBlock
+                                                                            HorizontalAlignment="Right"
+                                                                            FontSize="11"
+                                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                            Text="{x:Bind Note}"
+                                                                            Visibility="{x:Bind NoteVisibility}" />
                                                                     </StackPanel>
                                                                 </DataTemplate>
                                                             </ItemsRepeater.ItemTemplate>

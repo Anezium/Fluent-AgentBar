@@ -246,7 +246,10 @@ public sealed class UsageService : IDisposable
                         true,
                         window.ResetAt,
                         accent))
-                    .ToList()))
+                    .ToList())
+            {
+                Note = group.Note
+            })
             .ToList();
 
         IReadOnlyList<QuotaWindowUsage> firstWindows = groups.FirstOrDefault()?.Windows ?? [];

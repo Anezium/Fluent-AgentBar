@@ -221,6 +221,12 @@ public sealed record QuotaGroupUsage(
         ? Visibility.Visible
         : Visibility.Collapsed;
 
+    public string? Note { get; init; }
+
+    public Visibility NoteVisibility => string.IsNullOrWhiteSpace(Note)
+        ? Visibility.Collapsed
+        : Visibility.Visible;
+
     private static string FormatReset(DateTimeOffset resetAt)
     {
         DateTime local = resetAt.LocalDateTime;

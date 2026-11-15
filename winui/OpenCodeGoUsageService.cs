@@ -19,6 +19,11 @@ internal sealed class OpenCodeGoUsageService : IDisposable
     internal const string UsageUrl = "https://opencode.ai/zen/go/v1/usage";
     internal const string PlanName = "Go";
 
+    // Go limits are dollar allowances: 5h = 20 %, weekly = 50 % of the
+    // monthly one. $60 is the Go plan's monthly allowance for most models
+    // (premium models have a smaller one, so they burn the percentage faster).
+    internal const double MonthlyAllowanceUsd = 60;
+
     private const string CredentialTargetPrefix = "Fluent AgentBar/opencodego/";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
@@ -133,9 +138,37 @@ internal sealed class OpenCodeGoUsageService : IDisposable
         }
 
         List<ProviderQuotaGroup> groups = windows.Count > 0
-            ? [new ProviderQuotaGroup(string.Empty, windows)]
+            ? [new ProviderQuotaGroup(string.Empty, windows, SpendNote(usage))]
             : [];
         return new ProviderUsageSnapshot(PlanName, string.Empty, groups);
+    }
+
+    // The percentages cover every client using the key, unlike the local
+    // history, so they give the real spend across devices.
+    internal static string? SpendNote(JsonElement usage)
+    {
+        List<string> parts = [];
+        foreach ((string property, double share, string period) in new[] { ("weekly", 0.5, "this week"), ("monthly", 1.0, "this month") })
+        {
+            if (UsedPercent(usage, property) is double used)
+            {
+                double allowance = MonthlyAllowanceUsd * share;
+                double spent = allowance * Math.Clamp(used, 0, 100) / 100;
+                parts.Add($"${spent.ToString("0.00", CultureInfo.InvariantCulture)} / ${allowance.ToString("0", CultureInfo.InvariantCulture)} {period}");
+            }
+        }
+
+        return parts.Count == 0 ? null : "All devices ≈ " + string.Join(" · ", parts);
+    }
+
+    private static double? UsedPercent(JsonElement usage, string property)
+    {
+        return usage.TryGetProperty(property, out JsonElement meter) &&
+            meter.ValueKind == JsonValueKind.Object &&
+            meter.TryGetProperty("percent", out JsonElement percent) &&
+            percent.ValueKind == JsonValueKind.Number
+                ? percent.GetDouble()
+                : null;
     }
 
     private static ProviderQuotaWindow? ParseWindow(JsonElement usage, string property, string label)

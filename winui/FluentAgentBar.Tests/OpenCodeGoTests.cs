@@ -59,6 +59,16 @@ public sealed class OpenCodeGoTests
     }
 
     [Fact]
+    public void ParseUsage_ConvertsWeeklyAndMonthlyPercentToGoDollarAllowance()
+    {
+        ProviderUsageSnapshot snapshot = OpenCodeGoUsageService.ParseUsage(UsageJson);
+
+        Assert.Equal(
+            "All devices ≈ $21.90 / $30 this week · $33.60 / $60 this month",
+            Assert.Single(snapshot.Groups).Note);
+    }
+
+    [Fact]
     public async Task FetchAsync_WithoutSavedKey_ThrowsLoginRequiredWithoutHttp()
     {
         using OpenCodeGoUsageService service = new(

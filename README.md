@@ -77,6 +77,12 @@ records those turns at $0, so the cost is recomputed from the Go price list
 (`https://opencode.ai/zen/go/v1/models`, refreshed daily), including its
 long-context prices and peak-hour multipliers.
 
+Under the bars, OpenCode Go also shows the spend across every device using the
+key ("All devices ≈ $21.90 / $30 this week"). Go limits are dollar allowances
+($60 a month, half of it per week, for most models on the Go plan), so the
+API percentages convert to dollars; premium models have a smaller allowance and
+count for more than their token price.
+
 ## Screenshots
 
 ![Fluent AgentBar flyout and taskbar widget](docs/images/fluent-agentbar-flyout-widget.png)
