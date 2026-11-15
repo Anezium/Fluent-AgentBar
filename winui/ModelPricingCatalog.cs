@@ -38,6 +38,7 @@ internal sealed class ModelPricingCatalog : IDisposable
     // https://developers.openai.com/api/docs/pricing (standard, short-context estimates)
     private static readonly ModelPricing[] BuiltInTable =
     [
+        new("claude-fable-5-2", 8.00, 40.00, 0.20, 10.00),
         new("claude-fable-5-1", 10.00, 50.00, 0.25, 12.50),
         new("claude-fable-5", 10.00, 50.00, 1.00, 12.50),
         new("claude-mythos-5-1", 10.00, 50.00, 0.25, 12.50),
@@ -48,13 +49,16 @@ internal sealed class ModelPricingCatalog : IDisposable
         new("claude-opus-4", 5.00, 25.00, 0.50, 6.25),
         new("claude-sonnet-5", 2.00, 10.00, 0.20, 2.50),
         new("claude-sonnet-4", 3.00, 15.00, 0.30, 3.75),
+        new("claude-haiku-5-5", 0.10, 0.50, 0.01, 0.125),
         new("claude-haiku-4", 1.00, 5.00, 0.10, 1.25),
         // Claude releases nobody lists yet are priced like the newest known
         // model of their family.
-        new("claude-fable", 10.00, 50.00, 0.25, 12.50),
+        new("claude-fable", 8.00, 40.00, 0.20, 10.00),
         new("claude-opus", 4.00, 20.00, 0.20, 5.00),
         new("claude-sonnet", 2.00, 10.00, 0.20, 2.50),
-        new("claude-haiku", 1.00, 5.00, 0.10, 1.25),
+        new("claude-haiku", 0.10, 0.50, 0.01, 0.125),
+        new("gpt-6.1-sol", 2.00, 10.00, 0.10, 2.50),
+        new("gpt-6.1-terra", 1.00, 5.00, 0.05, 1.25),
         new("gpt-6-astra", 10.00, 50.00, 1.00, 12.50),
         new("gpt-6-sol", 2.00, 10.00, 0.20, 2.50),
         new("gpt-6-luna", 0.10, 0.50, 0.01, 0.125),
@@ -76,7 +80,10 @@ internal sealed class ModelPricingCatalog : IDisposable
         new("gpt-5.1", 1.25, 10.00, 0.125, 0),
         new("gpt-5-1", 1.25, 10.00, 0.125, 0),
         new("gpt-5", 1.25, 10.00, 0.125, 0),
-        new("codex-mini", 1.50, 6.00, 0.375, 0)
+        new("codex-mini", 1.50, 6.00, 0.375, 0),
+        // Codex's approval reviewer; no official list price, it replaced the
+        // gpt-5.4 reviewer and routers bill it at gpt-5.4 rates.
+        new("codex-auto-review", 2.50, 15.00, 0.25, 0)
     ];
 
     private readonly string? _directory;

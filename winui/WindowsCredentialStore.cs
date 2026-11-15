@@ -3,12 +3,56 @@ using System.Text;
 
 namespace FluentAgentBar;
 
-// Minimal read-only access to the Windows Credential Manager (generic
-// credentials). The Antigravity CLI keeps its Google OAuth material there
-// under the target "gemini:antigravity".
+// Minimal access to the Windows Credential Manager (generic credentials).
+// The Antigravity CLI keeps its Google OAuth material there under the target
+// "gemini:antigravity"; the app stores the API keys it is given (OpenCode Go)
+// there too, so they never land in config.json.
 internal static class WindowsCredentialStore
 {
     private const uint CredTypeGeneric = 1;
+    private const uint CredPersistLocalMachine = 2;
+
+    internal static bool WriteGenericSecret(string targetName, string secret)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        // UTF-8 so ReadGenericBlob reads it back unchanged.
+        byte[] blob = Encoding.UTF8.GetBytes(secret);
+        IntPtr blobPtr = Marshal.AllocHGlobal(blob.Length);
+        IntPtr targetPtr = Marshal.StringToHGlobalUni(targetName);
+        IntPtr userPtr = Marshal.StringToHGlobalUni(Environment.UserName);
+        try
+        {
+            Marshal.Copy(blob, 0, blobPtr, blob.Length);
+            Credential credential = new()
+            {
+                Type = CredTypeGeneric,
+                TargetName = targetPtr,
+                CredentialBlobSize = (uint)blob.Length,
+                CredentialBlob = blobPtr,
+                Persist = CredPersistLocalMachine,
+                UserName = userPtr
+            };
+            return CredWriteW(ref credential, 0);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(blobPtr);
+            Marshal.FreeHGlobal(targetPtr);
+            Marshal.FreeHGlobal(userPtr);
+        }
+    }
+
+    internal static void DeleteGeneric(string targetName)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            CredDeleteW(targetName, CredTypeGeneric, 0);
+        }
+    }
 
     internal static string? ReadGenericBlob(string targetName)
     {
@@ -72,6 +116,14 @@ internal static class WindowsCredentialStore
     [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CredReadW(string targetName, uint type, uint flags, out IntPtr credential);
+
+    [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CredWriteW(ref Credential credential, uint flags);
+
+    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CredDeleteW(string targetName, uint type, uint flags);
 
     [DllImport("advapi32.dll", EntryPoint = "CredFree")]
     private static extern void CredFree(IntPtr buffer);

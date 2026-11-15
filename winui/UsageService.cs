@@ -18,8 +18,10 @@ public sealed class UsageService : IDisposable
     private readonly GeminiUsageService _geminiUsageService = new();
     private readonly CursorUsageService _cursorUsageService = new();
     private readonly GrokUsageService _grokUsageService = new();
+    private readonly OpenCodeGoUsageService _openCodeGoUsageService = new();
     private readonly ModelPricingCatalog _pricingCatalog;
     private readonly TokenStatsService _tokenStatsService;
+    private readonly OpenCodeGoTokenStatsService _openCodeGoTokenStatsService;
     private readonly Func<ProfileConfig, CancellationToken, Task<ProfileUsage>> _fetchCodexProfileAsync;
     private readonly Func<ProfileConfig, CancellationToken, Task<ProfileUsage>> _fetchClaudeProfileAsync;
     private CancellationTokenSource? _loopCts;
@@ -37,6 +39,7 @@ public sealed class UsageService : IDisposable
         _fetchClaudeProfileAsync = FetchClaudeProfileAsync;
         _pricingCatalog = ModelPricingCatalog.CreateDefault();
         _tokenStatsService = new TokenStatsService(_pricingCatalog);
+        _openCodeGoTokenStatsService = new OpenCodeGoTokenStatsService(_pricingCatalog);
         AppConfigStore.Changed += OnConfigChanged;
     }
 
@@ -48,6 +51,7 @@ public sealed class UsageService : IDisposable
         _fetchClaudeProfileAsync = fetchClaudeProfileAsync;
         _pricingCatalog = ModelPricingCatalog.BuiltIn;
         _tokenStatsService = new TokenStatsService(_pricingCatalog);
+        _openCodeGoTokenStatsService = new OpenCodeGoTokenStatsService(_pricingCatalog, null, () => null);
         AppConfigStore.Changed += OnConfigChanged;
     }
 
@@ -120,9 +124,11 @@ public sealed class UsageService : IDisposable
         {
             AppConfig config = AppConfigStore.Load();
             Task<(TokenReport? codex, TokenReport? claude)> tokenStatsTask = ComputeTokenStatsSafelyAsync(config);
+            Task<TokenReport?> openCodeGoTokensTask = ComputeOpenCodeGoTokenStatsSafelyAsync(config);
             IReadOnlyList<ProviderUsage> providers = await FetchProvidersAsync(config, cancellationToken);
             (TokenReport? codexTokens, TokenReport? claudeTokens) = await tokenStatsTask;
-            providers = AttachTokenStats(providers, codexTokens, claudeTokens);
+            TokenReport? openCodeGoTokens = await openCodeGoTokensTask;
+            providers = AttachTokenStats(providers, codexTokens, claudeTokens, openCodeGoTokens);
 
             Providers = providers;
             LastRefresh = DateTimeOffset.Now;
@@ -170,11 +176,13 @@ public sealed class UsageService : IDisposable
             (home, token) => _cursorUsageService.FetchAsync(home, token), cancellationToken);
         await AddExternalProviderAsync(providers, enabledProfiles, "grok", "X",
             (home, token) => _grokUsageService.FetchAsync(home, token), cancellationToken);
+        await AddExternalProviderAsync(providers, enabledProfiles, "opencodego", "O",
+            (home, token) => _openCodeGoUsageService.FetchAsync(home, token), cancellationToken);
 
         return providers;
     }
 
-    // Gemini, Cursor and Grok share one shape: a provider-neutral snapshot that
+    // Gemini, Cursor, Grok and OpenCode Go share one shape: a provider-neutral snapshot that
     // is mapped onto ProfileUsage here so the fetchers stay UI-free.
     private static async Task AddExternalProviderAsync(
         List<ProviderUsage> providers,
@@ -317,10 +325,31 @@ public sealed class UsageService : IDisposable
         }
     }
 
+    // opencode keeps one local history per machine, so it is read once and
+    // only while an OpenCode Go profile is enabled.
+    private async Task<TokenReport?> ComputeOpenCodeGoTokenStatsSafelyAsync(AppConfig config)
+    {
+        if (!config.Profiles.Any(profile => profile.Enabled && AppConfigStore.IsProvider(profile, "opencodego")))
+        {
+            return null;
+        }
+
+        try
+        {
+            return await _openCodeGoTokenStatsService.ComputeAsync();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+            return null;
+        }
+    }
+
     private static IReadOnlyList<ProviderUsage> AttachTokenStats(
         IReadOnlyList<ProviderUsage> providers,
         TokenReport? codexTokens,
-        TokenReport? claudeTokens)
+        TokenReport? claudeTokens,
+        TokenReport? openCodeGoTokens = null)
     {
         List<ProviderUsage> updatedProviders = [];
         foreach (ProviderUsage provider in providers)
@@ -333,6 +362,10 @@ public sealed class UsageService : IDisposable
             else if (string.Equals(provider.Name, "Claude", StringComparison.OrdinalIgnoreCase))
             {
                 report = claudeTokens;
+            }
+            else if (string.Equals(provider.Name, AppConfigStore.DisplayNameFor("opencodego"), StringComparison.OrdinalIgnoreCase))
+            {
+                report = openCodeGoTokens;
             }
 
             updatedProviders.Add(report is null
@@ -1063,6 +1096,8 @@ public sealed class UsageService : IDisposable
         _geminiUsageService.Dispose();
         _cursorUsageService.Dispose();
         _grokUsageService.Dispose();
+        _openCodeGoUsageService.Dispose();
+        _openCodeGoTokenStatsService.Dispose();
         _pricingCatalog.Dispose();
         _fetchLock.Dispose();
         cts?.Dispose();

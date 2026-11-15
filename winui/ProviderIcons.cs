@@ -6,7 +6,7 @@ using Windows.UI;
 namespace FluentAgentBar;
 
 // Brand marks sourced from https://svgl.app (Claude AI, OpenAI, Gemini, Cursor
-// and Grok icons). Every mark below is normalised to a 256x256 viewBox so the
+// and Grok icons) and CodexBar (OpenCode). Every mark below is normalised to a 256x256 viewBox so the
 // fixed-size hosts in this app can scale them with a single factor.
 internal static class ProviderIcons
 {
@@ -28,11 +28,16 @@ internal static class ProviderIcons
     internal const string GrokPathData =
         "M98.8697 163.0284 L183.9775 99.8476 C188.1498 96.7501 194.1135 97.9584 196.1015 102.7694 C206.565 128.1426 201.8903 158.6346 181.072 179.5704 C160.254 200.5061 131.2877 205.0974 104.8118 194.6406 L75.889 208.1071 C117.3725 236.6219 167.7467 229.5701 199.2252 197.8919 C224.194 172.7821 231.927 138.5556 224.6962 107.6904 L224.7618 107.7561 C214.2763 62.4139 227.3395 44.2899 254.1 7.2295 C254.7325 6.3508 255.3675 5.4721 256 4.5714 L220.786 39.9841 V39.8744 L98.848 163.0504 Z M81.3065 178.3841 C51.532 149.7814 56.6655 105.5154 82.0713 79.9884 C100.8577 61.0956 131.6372 53.3849 158.5065 64.7204 L187.3635 51.3199 C182.1643 47.5414 175.5017 43.4771 167.856 40.6214 C133.2975 26.3199 91.9232 33.4376 63.8308 61.6669 C36.8085 88.8416 28.311 130.6251 42.9032 166.2796 C53.804 192.9271 35.9348 211.7759 17.9346 230.8004 C11.5559 237.5446 5.1554 244.2889 0 251.4286 L81.2848 178.4061 Z";
 
+    // Source viewBox 100x100, uniformly scaled by 2.56; even-odd fill cuts the
+    // inner window out of the block.
+    internal const string OpenCodePathData =
+        "F0 M51.2 30.72 H204.8 V225.28 H51.2 Z M89.6 69.12 H166.4 V184.32 H89.6 Z";
+
     internal static readonly Color ClaudeBrandColor = Color.FromArgb(255, 217, 119, 87);
 
     internal static readonly Color GeminiBrandColor = Color.FromArgb(255, 49, 134, 255);
 
-    // The OpenAI, Cursor and Grok marks are monochrome by design and follow the
+    // The OpenAI, Cursor, Grok and OpenCode marks are monochrome by design and follow the
     // host theme; Claude and Gemini keep their brand colour.
     internal static string PathDataFor(string? providerName)
     {
@@ -42,6 +47,7 @@ internal static class ProviderIcons
             "gemini" => GeminiPathData,
             "cursor" => CursorPathData,
             "grok" => GrokPathData,
+            "opencodego" => OpenCodePathData,
             _ => OpenAiPathData
         };
     }

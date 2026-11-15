@@ -61,7 +61,7 @@ public sealed record TokenReport(TokenStats? Today, IReadOnlyList<DailyTokenStat
 
 internal sealed class TokenStatsService
 {
-    private const int HistoryDays = 7;
+    internal const int HistoryDays = 7;
 
     private readonly ModelPricingCatalog _pricing;
 
@@ -182,7 +182,7 @@ internal sealed class TokenStatsService
         return ToReport(buckets, minDay, today);
     }
 
-    private static TokenReport? ToReport(
+    internal static TokenReport? ToReport(
         Dictionary<DateTime, TokenAccumulator> buckets,
         DateTime minDay,
         DateTime today)
@@ -208,7 +208,7 @@ internal sealed class TokenStatsService
         return new TokenReport(todayStats, daily);
     }
 
-    private static void AddToBucket(
+    internal static void AddToBucket(
         Dictionary<DateTime, TokenAccumulator> buckets,
         DateTime day,
         TokenStats stats)
@@ -722,7 +722,7 @@ internal sealed class TokenStatsService
         return usage with { CostUsd = costUsd, UnpricedTokens = 0 };
     }
 
-    private sealed class TokenAccumulator
+    internal sealed class TokenAccumulator
     {
         private long _inputTokens;
         private long _outputTokens;

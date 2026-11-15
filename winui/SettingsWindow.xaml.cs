@@ -141,7 +141,8 @@ public sealed partial class SettingsWindow : Window
             }
         };
 
-        Button loginButton = new() { MinWidth = 72, Content = "Login" };
+        bool usesApiKey = AppConfigStore.IsProvider(profile, "opencodego");
+        Button loginButton = new() { MinWidth = 72, Content = usesApiKey ? "API key" : "Login" };
         loginButton.Click += async (_, _) => await StartProfileLoginAsync(profileIndex);
 
         Button renameButton = new() { MinWidth = 80, Content = "Rename" };
@@ -170,7 +171,9 @@ public sealed partial class SettingsWindow : Window
         return new CommunityToolkit.WinUI.Controls.SettingsCard
         {
             Header = profile.Label,
-            Description = $"{providerName} · {AppConfigStore.ProfilePathLabel(profile.Home)}",
+            Description = usesApiKey
+                ? $"{providerName} · {(OpenCodeGoUsageService.ReadApiKey(profile.Home) is null ? "No API key" : "API key saved")}"
+                : $"{providerName} · {AppConfigStore.ProfilePathLabel(profile.Home)}",
             HeaderIcon = new PathIcon
             {
                 Data = ProviderIcons.IconGeometryFor(providerName, 16),
@@ -182,7 +185,7 @@ public sealed partial class SettingsWindow : Window
 
     private async void OnAddProfileClick(object sender, RoutedEventArgs e)
     {
-        (string provider, string label)? choice = await PromptForNewProfileAsync();
+        (string provider, string label, string apiKey)? choice = await PromptForNewProfileAsync();
         if (choice is not { } newProfile)
         {
             return;
@@ -210,6 +213,13 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
+        // Saved before the profile so the first refresh already finds the key.
+        if (string.Equals(newProfile.provider, "opencodego", StringComparison.Ordinal) &&
+            !await TrySaveOpenCodeGoKeyAsync(home, newProfile.apiKey))
+        {
+            return;
+        }
+
         config.Profiles.Add(new ProfileConfig
         {
             Provider = newProfile.provider,
@@ -220,11 +230,13 @@ public sealed partial class SettingsWindow : Window
         AppConfigStore.Save(config);
     }
 
-    private async Task<(string provider, string label)?> PromptForNewProfileAsync()
+    private async Task<(string provider, string label, string apiKey)?> PromptForNewProfileAsync()
     {
         AppConfig config = AppConfigStore.Load();
         Dictionary<string, ToggleButton> tilesByProvider = new(StringComparer.Ordinal);
         string selectedProvider = "codex";
+        // Assigned once the dialog exists; tile clicks only happen after that.
+        Action updatePrimaryButton = () => { };
 
         TextBlock toolHomeHint = new()
         {
@@ -234,9 +246,25 @@ public sealed partial class SettingsWindow : Window
             Visibility = Visibility.Collapsed
         };
 
+        PasswordBox apiKeyBox = new()
+        {
+            PlaceholderText = "OpenCode Go API key",
+            MinWidth = 280,
+            Visibility = Visibility.Collapsed
+        };
+
         void UpdateToolHomeHint()
         {
-            if (AppConfigStore.DefaultToolHomeFor(selectedProvider) is string toolHome)
+            bool usesApiKey = string.Equals(selectedProvider, "opencodego", StringComparison.Ordinal);
+            apiKeyBox.Visibility = usesApiKey ? Visibility.Visible : Visibility.Collapsed;
+            if (usesApiKey)
+            {
+                toolHomeHint.Text =
+                    "Paste the API key from opencode.ai/console/go. It is checked once, then kept in " +
+                    "Windows Credential Manager. Token history comes from the local opencode data.";
+                toolHomeHint.Visibility = Visibility.Visible;
+            }
+            else if (AppConfigStore.DefaultToolHomeFor(selectedProvider) is string toolHome)
             {
                 toolHomeHint.Text =
                     $"{AppConfigStore.DisplayNameFor(selectedProvider)} reads its own tool folder " +
@@ -294,6 +322,7 @@ public sealed partial class SettingsWindow : Window
                 }
 
                 UpdateToolHomeHint();
+                updatePrimaryButton();
             };
             tilesByProvider[provider] = tile;
             tileRow!.Children.Add(tile);
@@ -308,6 +337,7 @@ public sealed partial class SettingsWindow : Window
         StackPanel content = new() { Spacing = 16, MinWidth = 320 };
         content.Children.Add(tiles);
         content.Children.Add(nameBox);
+        content.Children.Add(apiKeyBox);
         content.Children.Add(toolHomeHint);
         UpdateToolHomeHint();
 
@@ -322,10 +352,14 @@ public sealed partial class SettingsWindow : Window
             XamlRoot = Root.XamlRoot
         };
 
-        nameBox.TextChanged += (_, _) =>
+        updatePrimaryButton = () =>
         {
-            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
+            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text) &&
+                (apiKeyBox.Visibility != Visibility.Visible || !string.IsNullOrWhiteSpace(apiKeyBox.Password));
         };
+
+        nameBox.TextChanged += (_, _) => updatePrimaryButton();
+        apiKeyBox.PasswordChanged += (_, _) => updatePrimaryButton();
         dialog.Opened += (_, _) => nameBox.Focus(FocusState.Programmatic);
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
@@ -334,7 +368,7 @@ public sealed partial class SettingsWindow : Window
             return null;
         }
 
-        return (selectedProvider, nameBox.Text.Trim());
+        return (selectedProvider, nameBox.Text.Trim(), apiKeyBox.Password.Trim());
     }
 
     private ToggleButton CreateProviderTile(string providerName)
@@ -412,6 +446,10 @@ public sealed partial class SettingsWindow : Window
         {
             config.Profiles.RemoveAt(profileIndex);
             AppConfigStore.Save(config);
+            if (AppConfigStore.IsProvider(profile, "opencodego"))
+            {
+                OpenCodeGoUsageService.DeleteApiKey(profile.Home);
+            }
         }
     }
 
@@ -425,6 +463,18 @@ public sealed partial class SettingsWindow : Window
 
         ProfileConfig profile = config.Profiles[profileIndex];
         string providerName = AppConfigStore.DisplayNameFor(profile.Provider);
+        if (AppConfigStore.IsProvider(profile, "opencodego"))
+        {
+            string? apiKey = await PromptForApiKeyAsync($"{providerName} API key · {profile.Label}");
+            if (!string.IsNullOrWhiteSpace(apiKey) && await TrySaveOpenCodeGoKeyAsync(profile.Home, apiKey))
+            {
+                // Re-saving the unchanged config refreshes usage and the cards.
+                AppConfigStore.Save(AppConfigStore.Load());
+            }
+
+            return;
+        }
+
         if (!ProfileLoginService.StartLogin(profile, out string errorMessage))
         {
             await ShowMessageAsync($"Could not start {providerName} login", errorMessage);
@@ -482,6 +532,63 @@ public sealed partial class SettingsWindow : Window
 
         ContentDialogResult result = await dialog.ShowAsync();
         return result == ContentDialogResult.Primary ? nameBox.Text : null;
+    }
+
+    private async Task<string?> PromptForApiKeyAsync(string title)
+    {
+        PasswordBox apiKeyBox = new()
+        {
+            PlaceholderText = "API key",
+            MinWidth = 280
+        };
+
+        ContentDialog dialog = new()
+        {
+            Title = title,
+            Content = apiKeyBox,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
+            XamlRoot = Root.XamlRoot
+        };
+
+        apiKeyBox.PasswordChanged += (_, _) =>
+        {
+            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(apiKeyBox.Password);
+        };
+        dialog.Opened += (_, _) => apiKeyBox.Focus(FocusState.Programmatic);
+
+        ContentDialogResult result = await dialog.ShowAsync();
+        return result == ContentDialogResult.Primary ? apiKeyBox.Password.Trim() : null;
+    }
+
+    // A rejected key is refused; a network failure still saves it so an
+    // offline machine can be set up and picks the usage up later.
+    private async Task<bool> TrySaveOpenCodeGoKeyAsync(string home, string apiKey)
+    {
+        try
+        {
+            using OpenCodeGoUsageService service = new();
+            await service.FetchWithKeyAsync(apiKey, CancellationToken.None);
+        }
+        catch (ProviderLoginRequiredException)
+        {
+            await ShowMessageAsync("API key rejected", "OpenCode Go did not accept this API key.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"OpenCode Go key check failed: {ex.GetType().Name}");
+        }
+
+        if (!OpenCodeGoUsageService.SaveApiKey(home, apiKey))
+        {
+            await ShowMessageAsync("Could not save API key", "Windows Credential Manager refused to store the key.");
+            return false;
+        }
+
+        return true;
     }
 
     private async Task ShowMessageAsync(string title, string message)

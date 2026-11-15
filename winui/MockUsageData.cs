@@ -379,6 +379,7 @@ internal static class MockUsageData
     internal static readonly Color GeminiAccentColor = ParseHexColor("#7FA8F8");
     internal static readonly Color CursorAccentColor = ParseHexColor("#9AA3B2");
     internal static readonly Color GrokAccentColor = ParseHexColor("#B4B4B4");
+    internal static readonly Color OpenCodeGoAccentColor = ParseHexColor("#A8A39E");
 
     internal static Color AccentColorFor(string? providerName)
     {
@@ -388,6 +389,7 @@ internal static class MockUsageData
             "gemini" => GeminiAccentColor,
             "cursor" => CursorAccentColor,
             "grok" => GrokAccentColor,
+            "opencodego" => OpenCodeGoAccentColor,
             _ => CodexAccentColor
         };
     }

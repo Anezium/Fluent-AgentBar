@@ -48,7 +48,8 @@ internal static class AppConfigStore
 
     internal static string DefaultGrokHome => "%USERPROFILE%\\.grok";
 
-    internal static readonly IReadOnlyList<string> KnownProviders = ["codex", "claude", "gemini", "cursor", "grok"];
+    internal static readonly IReadOnlyList<string> KnownProviders =
+        ["codex", "claude", "gemini", "cursor", "grok", "opencodego"];
 
     private static AppConfigStorePaths DefaultPaths => new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ConfigFolderName),
@@ -74,7 +75,8 @@ internal static class AppConfigStore
 
     internal static string NormalizeProvider(string? provider)
     {
-        string trimmed = provider?.Trim() ?? string.Empty;
+        // Accepts ids and display names alike ("OpenCode Go" -> "opencodego").
+        string trimmed = (provider?.Trim() ?? string.Empty).Replace(" ", string.Empty, StringComparison.Ordinal);
         foreach (string known in KnownProviders)
         {
             if (string.Equals(trimmed, known, StringComparison.OrdinalIgnoreCase))
@@ -94,6 +96,7 @@ internal static class AppConfigStore
             "gemini" => "Gemini",
             "cursor" => "Cursor",
             "grok" => "Grok",
+            "opencodego" => "OpenCode Go",
             _ => "Codex"
         };
     }
@@ -133,9 +136,12 @@ internal static class AppConfigStore
         }
 
         string slug = SlugForLabel(label);
-        string folder = string.Equals(normalizedProvider, "claude", StringComparison.Ordinal)
-            ? "claude-" + slug
-            : slug;
+        string folder = normalizedProvider switch
+        {
+            "claude" => "claude-" + slug,
+            "opencodego" => "opencodego-" + slug,
+            _ => slug
+        };
         return Path.Combine(ConfigDirectory, "profiles", folder);
     }
 
@@ -490,9 +496,12 @@ internal static class AppConfigStore
         }
 
         string slug = SlugForLabel(label);
-        string folder = string.Equals(normalizedProvider, "claude", StringComparison.Ordinal)
-            ? "claude-" + slug
-            : slug;
+        string folder = normalizedProvider switch
+        {
+            "claude" => "claude-" + slug,
+            "opencodego" => "opencodego-" + slug,
+            _ => slug
+        };
         return Path.Combine(paths.ConfigDirectory, "profiles", folder);
     }
 
