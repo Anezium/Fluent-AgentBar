@@ -20,6 +20,19 @@ public sealed class TokenStatsTests
     }
 
     [Theory]
+    [InlineData(0.001, "<$0.01")]
+    [InlineData(0.048, "$0.05")]
+    [InlineData(0.126, "$0.13")]
+    [InlineData(0.996, "$1.0")]
+    [InlineData(4.24, "$4.2")]
+    [InlineData(9.97, "$10")]
+    [InlineData(37.6, "$38")]
+    public void FormatBarCost_KeepsCentsForSmallDays(double cost, string expected)
+    {
+        Assert.Equal(expected, ProviderUsage.FormatBarCost(cost));
+    }
+
+    [Theory]
     [InlineData("openai/gpt-5-2026-01-02")]
     [InlineData("GPT-5-20260102")]
     public async Task ComputeAsync_NormalizesModelAndCalculatesCostFromTemporaryClaudeJsonl(string model)

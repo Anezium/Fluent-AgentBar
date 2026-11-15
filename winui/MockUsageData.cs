@@ -96,7 +96,7 @@ public sealed record ProviderUsage(
 
     // Days are labeled with the cost when pricing is known (what people
     // actually feel), otherwise with the raw token volume.
-    private static string ValueLabel(TokenStats stats, long activity, bool hasCost)
+    internal static string ValueLabel(TokenStats stats, long activity, bool hasCost)
     {
         if (activity == 0)
         {
@@ -107,13 +107,29 @@ public sealed record ProviderUsage(
         // of reading as free.
         if (hasCost && (stats.CostUsd > 0 || stats.UnpricedTokens == 0))
         {
-            double cost = stats.CostUsd;
-            return cost < 10
-                ? "$" + cost.ToString("0.0", CultureInfo.InvariantCulture)
-                : "$" + Math.Round(cost).ToString(CultureInfo.InvariantCulture);
+            return FormatBarCost(stats.CostUsd);
         }
 
         return TokenStats.FormatTokenCount(activity);
+    }
+
+    // Cheap models (OpenCode Go) spend cents a day, so small amounts keep two
+    // decimals instead of collapsing to "$0.0".
+    internal static string FormatBarCost(double cost)
+    {
+        if (cost < 0.005)
+        {
+            return "<$0.01";
+        }
+
+        if (cost < 0.995)
+        {
+            return "$" + cost.ToString("0.00", CultureInfo.InvariantCulture);
+        }
+
+        return cost < 9.95
+            ? "$" + cost.ToString("0.0", CultureInfo.InvariantCulture)
+            : "$" + Math.Round(cost).ToString(CultureInfo.InvariantCulture);
     }
 
     // Slim pill with a vertical fade: full accent at the top, softer at the
