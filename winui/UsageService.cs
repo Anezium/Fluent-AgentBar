@@ -246,10 +246,7 @@ public sealed class UsageService : IDisposable
                         true,
                         window.ResetAt,
                         accent))
-                    .ToList())
-            {
-                Note = group.Note
-            })
+                    .ToList()))
             .ToList();
 
         IReadOnlyList<QuotaWindowUsage> firstWindows = groups.FirstOrDefault()?.Windows ?? [];
@@ -355,8 +352,9 @@ public sealed class UsageService : IDisposable
         TokenReport? openCodeGoTokens = null)
     {
         List<ProviderUsage> updatedProviders = [];
-        foreach (ProviderUsage provider in providers)
+        foreach (ProviderUsage original in providers)
         {
+            ProviderUsage provider = original;
             TokenReport? report = null;
             if (string.Equals(provider.Name, "Codex", StringComparison.OrdinalIgnoreCase))
             {
@@ -369,6 +367,11 @@ public sealed class UsageService : IDisposable
             else if (string.Equals(provider.Name, AppConfigStore.DisplayNameFor("opencodego"), StringComparison.OrdinalIgnoreCase))
             {
                 report = openCodeGoTokens;
+                double allowance = openCodeGoTokens?.QuotaAllowanceUsd ?? OpenCodeGoUsageService.DefaultMonthlyAllowanceUsd;
+                provider = provider with
+                {
+                    Profiles = provider.Profiles.Select(profile => WithGoSpendNotes(profile, allowance)).ToList()
+                };
             }
 
             updatedProviders.Add(report is null
@@ -377,6 +380,34 @@ public sealed class UsageService : IDisposable
         }
 
         return updatedProviders;
+    }
+
+    internal static ProfileUsage WithGoSpendNotes(ProfileUsage profile, double monthlyAllowanceUsd)
+    {
+        if (profile.QuotaGroups is null)
+        {
+            return profile;
+        }
+
+        return profile with
+        {
+            QuotaGroups = profile.QuotaGroups
+                .Select(group => group with
+                {
+                    Note = OpenCodeGoUsageService.SpendNote(
+                        UsedPercent(group, "Weekly"),
+                        UsedPercent(group, "Monthly"),
+                        monthlyAllowanceUsd)
+                })
+                .ToList()
+        };
+
+        static int? UsedPercent(QuotaGroupUsage group, string label)
+        {
+            QuotaWindowUsage? window = group.Windows.FirstOrDefault(window =>
+                window.IsAvailable && string.Equals(window.Label, label, StringComparison.Ordinal));
+            return window is null ? null : 100 - window.RemainingPercent;
+        }
     }
 
     private async Task<ProfileUsage> FetchCodexProfileAsync(ProfileConfig profile, CancellationToken cancellationToken)

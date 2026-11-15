@@ -19,10 +19,25 @@ internal sealed class OpenCodeGoUsageService : IDisposable
     internal const string UsageUrl = "https://opencode.ai/zen/go/v1/usage";
     internal const string PlanName = "Go";
 
-    // Go limits are dollar allowances: 5h = 20 %, weekly = 50 % of the
-    // monthly one. $60 is the Go plan's monthly allowance for most models
-    // (premium models have a smaller one, so they burn the percentage faster).
-    internal const double MonthlyAllowanceUsd = 60;
+    // Go limits are per-model monthly dollar allowances (5h = 20 %, weekly =
+    // 50 % of it). A request counts as its cost over its model's allowance, so
+    // the same percentage means more dollars on DeepSeek Flash ($100) than on
+    // a premium model ($15). Go plan values from opencode.ai/docs/go; the API
+    // does not expose them. Longest prefix wins.
+    internal const double DefaultMonthlyAllowanceUsd = 60;
+
+    private static readonly (string Prefix, double Usd)[] MonthlyAllowances =
+    [
+        ("deepseek-v4.1-flash", 100), ("deepseek-v4-pro", 15),
+        ("glm-5.3-flash", 60), ("glm-5.3", 15), ("glm-5.2", 60),
+        ("kimi-k2.7", 60), ("kimi-k3", 15),
+        ("qwen3.8-max", 15), ("qwen3.8-flash", 30), ("qwen3.7-plus", 60),
+        ("mimo-v2.6-flash", 60), ("mimo-v2.6-pro", 15), ("mimo-v2.5-pro", 15), ("mimo-v2.5", 60),
+        ("minimax-m3.1-flash", 20), ("minimax-m3", 60),
+        ("hy4-preview", 30), ("hy4", 60), ("hy3", 60),
+        ("grok-4.7", 15), ("gpt-6-luna", 15), ("gpt-5.6-luna", 15), ("claude-haiku-5-5", 15),
+        ("step-5", 15), ("longcat-2.0", 60), ("muse-spark", 60)
+    ];
 
     private const string CredentialTargetPrefix = "Fluent AgentBar/opencodego/";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
@@ -138,22 +153,22 @@ internal sealed class OpenCodeGoUsageService : IDisposable
         }
 
         List<ProviderQuotaGroup> groups = windows.Count > 0
-            ? [new ProviderQuotaGroup(string.Empty, windows, SpendNote(usage))]
+            ? [new ProviderQuotaGroup(string.Empty, windows)]
             : [];
         return new ProviderUsageSnapshot(PlanName, string.Empty, groups);
     }
 
     // The percentages cover every client using the key, unlike the local
     // history, so they give the real spend across devices.
-    internal static string? SpendNote(JsonElement usage)
+    internal static string? SpendNote(int? weeklyUsedPercent, int? monthlyUsedPercent, double monthlyAllowanceUsd)
     {
         List<string> parts = [];
-        foreach ((string property, double share, string period) in new[] { ("weekly", 0.5, "this week"), ("monthly", 1.0, "this month") })
+        foreach ((int? used, double share, string period) in new[] { (weeklyUsedPercent, 0.5, "this week"), (monthlyUsedPercent, 1.0, "this month") })
         {
-            if (UsedPercent(usage, property) is double used)
+            if (used is int percent)
             {
-                double allowance = MonthlyAllowanceUsd * share;
-                double spent = allowance * Math.Clamp(used, 0, 100) / 100;
+                double allowance = monthlyAllowanceUsd * share;
+                double spent = allowance * Math.Clamp(percent, 0, 100) / 100;
                 parts.Add($"${spent.ToString("0.00", CultureInfo.InvariantCulture)} / ${allowance.ToString("0", CultureInfo.InvariantCulture)} {period}");
             }
         }
@@ -161,14 +176,19 @@ internal sealed class OpenCodeGoUsageService : IDisposable
         return parts.Count == 0 ? null : "All devices ≈ " + string.Join(" · ", parts);
     }
 
-    private static double? UsedPercent(JsonElement usage, string property)
+    internal static double MonthlyAllowanceFor(string? model)
     {
-        return usage.TryGetProperty(property, out JsonElement meter) &&
-            meter.ValueKind == JsonValueKind.Object &&
-            meter.TryGetProperty("percent", out JsonElement percent) &&
-            percent.ValueKind == JsonValueKind.Number
-                ? percent.GetDouble()
-                : null;
+        string id = (model ?? string.Empty).ToLowerInvariant();
+        (string Prefix, double Usd) best = (string.Empty, DefaultMonthlyAllowanceUsd);
+        foreach ((string prefix, double usd) in MonthlyAllowances)
+        {
+            if (id.StartsWith(prefix, StringComparison.Ordinal) && prefix.Length > best.Prefix.Length)
+            {
+                best = (prefix, usd);
+            }
+        }
+
+        return best.Usd;
     }
 
     private static ProviderQuotaWindow? ParseWindow(JsonElement usage, string property, string label)

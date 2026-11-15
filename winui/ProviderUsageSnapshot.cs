@@ -11,8 +11,7 @@ internal sealed record ProviderQuotaWindow(
 
 internal sealed record ProviderQuotaGroup(
     string Name,
-    IReadOnlyList<ProviderQuotaWindow> Windows,
-    string? Note = null);
+    IReadOnlyList<ProviderQuotaWindow> Windows);
 
 internal sealed record ProviderUsageSnapshot(
     string Plan,

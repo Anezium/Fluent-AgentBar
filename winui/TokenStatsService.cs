@@ -57,7 +57,12 @@ public sealed record TokenStats(
 
 public sealed record DailyTokenStats(DateTime Date, TokenStats Stats);
 
-public sealed record TokenReport(TokenStats? Today, IReadOnlyList<DailyTokenStats> Daily);
+public sealed record TokenReport(TokenStats? Today, IReadOnlyList<DailyTokenStats> Daily)
+{
+    // Monthly quota allowance in USD implied by the recent model mix, for
+    // providers whose quota is a dollar allowance (OpenCode Go).
+    public double? QuotaAllowanceUsd { get; init; }
+}
 
 internal sealed class TokenStatsService
 {

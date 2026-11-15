@@ -78,10 +78,11 @@ records those turns at $0, so the cost is recomputed from the Go price list
 long-context prices and peak-hour multipliers.
 
 Under the bars, OpenCode Go also shows the spend across every device using the
-key ("All devices ≈ $21.90 / $30 this week"). Go limits are dollar allowances
-($60 a month, half of it per week, for most models on the Go plan), so the
-API percentages convert to dollars; premium models have a smaller allowance and
-count for more than their token price.
+key ("All devices ≈ $37.50 / $50 this week"). Go limits are monthly dollar
+allowances per model (on the Go plan $100 for DeepSeek V4.1 Flash, $60 for most
+models, $15 for premium ones; a week is half of it), and the API only returns
+percentages. AgentBar converts them with the allowance implied by the model mix
+in the last 30 days of local opencode history, or $60 when there is none.
 
 ## Screenshots
 

@@ -59,13 +59,41 @@ public sealed class OpenCodeGoTests
     }
 
     [Fact]
-    public void ParseUsage_ConvertsWeeklyAndMonthlyPercentToGoDollarAllowance()
+    public void SpendNote_ConvertsWeeklyAndMonthlyPercentToDollarAllowance()
     {
-        ProviderUsageSnapshot snapshot = OpenCodeGoUsageService.ParseUsage(UsageJson);
+        Assert.Equal(
+            "All devices \u2248 $37.50 / $50 this week \u00B7 $57.00 / $100 this month",
+            OpenCodeGoUsageService.SpendNote(75, 57, 100));
+        Assert.Equal("All devices \u2248 $33.60 / $60 this month", OpenCodeGoUsageService.SpendNote(null, 56, 60));
+        Assert.Null(OpenCodeGoUsageService.SpendNote(null, null, 60));
+    }
+
+    [Theory]
+    [InlineData("deepseek-v4.1-flash", 100)]
+    [InlineData("deepseek-v4-pro", 15)]
+    [InlineData("glm-5.3-flash", 60)]
+    [InlineData("glm-5.3", 15)]
+    [InlineData("kimi-k3.1-pro", 15)]
+    [InlineData("qwen3.8-flash", 30)]
+    [InlineData("some-new-model", 60)]
+    public void MonthlyAllowanceFor_UsesLongestGoModelPrefix(string model, double expected)
+    {
+        Assert.Equal(expected, OpenCodeGoUsageService.MonthlyAllowanceFor(model));
+    }
+
+    [Fact]
+    public void WithGoSpendNotes_ReadsUsedPercentFromTheWindows()
+    {
+        ProfileUsage profile = UsageService.MapExternalSnapshot(
+            new ProfileConfig { Provider = "opencodego", Label = "Main", Home = "x" },
+            OpenCodeGoUsageService.ParseUsage(UsageJson),
+            default);
+
+        ProfileUsage noted = UsageService.WithGoSpendNotes(profile, 100);
 
         Assert.Equal(
-            "All devices ≈ $21.90 / $30 this week · $33.60 / $60 this month",
-            Assert.Single(snapshot.Groups).Note);
+            "All devices \u2248 $36.50 / $50 this week \u00B7 $56.00 / $100 this month",
+            Assert.Single(noted.QuotaGroups!).Note);
     }
 
     [Fact]
@@ -178,6 +206,7 @@ public sealed class OpenCodeGoTests
             long todayMs = new DateTimeOffset(today.AddHours(12)).ToUnixTimeMilliseconds();
             long yesterdayMs = new DateTimeOffset(today.AddDays(-1).AddHours(12)).ToUnixTimeMilliseconds();
             long oldMs = new DateTimeOffset(today.AddDays(-30)).ToUnixTimeMilliseconds();
+            long mixMs = new DateTimeOffset(today.AddDays(-20).AddHours(12)).ToUnixTimeMilliseconds();
 
             using (SqliteConnection connection = new($"Data Source={databasePath};Pooling=False"))
             {
@@ -193,6 +222,8 @@ public sealed class OpenCodeGoTests
                 InsertV2(connection, "m3", "user", todayMs, "opencode-go", "glm-5.3-flash", 9999, 9999, 0, 0);
                 InsertV2(connection, "m4", "assistant", yesterdayMs, "opencode-go", "glm-5.3-flash", 10, 20, 0, 0);
                 InsertV2(connection, "m5", "assistant", oldMs, "opencode-go", "glm-5.3-flash", 9999, 9999, 0, 0);
+                // Outside the chart but inside the allowance mix (a Sunday: no peak multiplier).
+                InsertV2(connection, "m6", "assistant", mixMs, "opencode-go", "deepseek-v4.1-flash", 1_000_000, 0, 0, 0);
                 // v1 row duplicating m1 plus one v1-only turn.
                 InsertV1(connection, "m1", todayMs, "opencode-go", "glm-5.3-flash", 1000, 500);
                 InsertV1(connection, "v1", todayMs, "opencode-go", "glm-5.3-flash", 1, 2);
@@ -209,6 +240,13 @@ public sealed class OpenCodeGoTests
             Assert.Equal((1001 * 0.15 + 602 * 0.5 + 2000 * 0.03) / 1_000_000, todayStats.CostUsd, 9);
             Assert.Equal(7, report.Daily.Count);
             Assert.Equal(30, report.Daily[^2].Stats.InputTokens + report.Daily[^2].Stats.OutputTokens);
+
+            double glmCost = todayStats.CostUsd + report.Daily[^2].Stats.CostUsd;
+            double deepSeekCost = 0.15;
+            Assert.Equal(
+                (glmCost + deepSeekCost) / ((glmCost / 60) + (deepSeekCost / 100)),
+                report.QuotaAllowanceUsd!.Value,
+                6);
         }
         finally
         {

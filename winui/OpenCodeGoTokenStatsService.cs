@@ -18,6 +18,8 @@ internal sealed class OpenCodeGoTokenStatsService : IDisposable
 {
     internal const string ProviderId = "opencode-go";
     internal const string ModelsUrl = "https://opencode.ai/zen/go/v1/models";
+    // How far back the model mix behind the Go dollar allowance is weighed.
+    internal const int AllowanceMixDays = 30;
 
     private static readonly TimeSpan PriceRefreshInterval = TimeSpan.FromHours(24);
     private static readonly TimeSpan PriceRetryDelay = TimeSpan.FromHours(1);
@@ -89,8 +91,13 @@ internal sealed class OpenCodeGoTokenStatsService : IDisposable
     internal TokenReport? Compute(string databasePath, DateTime today)
     {
         DateTime minDay = today.AddDays(-(TokenStatsService.HistoryDays - 1));
-        long minMs = new DateTimeOffset(minDay).ToUnixTimeMilliseconds();
+        // The model mix behind the quota allowance looks back further than the
+        // chart: a quiet week would otherwise leave nothing to weigh.
+        DateTime mixMinDay = today.AddDays(-(AllowanceMixDays - 1));
+        long minMs = new DateTimeOffset(mixMinDay).ToUnixTimeMilliseconds();
         Dictionary<DateTime, TokenStatsService.TokenAccumulator> buckets = [];
+        double mixCost = 0;
+        double mixAllowanceShare = 0;
 
         try
         {
@@ -112,12 +119,18 @@ internal sealed class OpenCodeGoTokenStatsService : IDisposable
                 }
 
                 DateTime day = DateTimeOffset.FromUnixTimeMilliseconds(turn.CreatedMs).LocalDateTime.Date;
-                if (day < minDay || day > today)
+                if (day < mixMinDay || day > today)
                 {
                     continue;
                 }
 
-                TokenStatsService.AddToBucket(buckets, day, Price(turn));
+                TokenStats priced = Price(turn);
+                mixCost += priced.CostUsd;
+                mixAllowanceShare += priced.CostUsd / OpenCodeGoUsageService.MonthlyAllowanceFor(turn.Model);
+                if (day >= minDay)
+                {
+                    TokenStatsService.AddToBucket(buckets, day, priced);
+                }
             }
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
@@ -126,7 +139,16 @@ internal sealed class OpenCodeGoTokenStatsService : IDisposable
             return null;
         }
 
-        return TokenStatsService.ToReport(buckets, minDay, today);
+        // Dollars over allowance-weighted dollars: the allowance one percent
+        // stands for, assuming other devices use the same model mix.
+        double? allowance = mixAllowanceShare > 0 ? mixCost / mixAllowanceShare : null;
+        TokenReport? report = TokenStatsService.ToReport(buckets, minDay, today);
+        if (report is null && allowance is null)
+        {
+            return null;
+        }
+
+        return (report ?? new TokenReport(null, [])) with { QuotaAllowanceUsd = allowance };
     }
 
     private static IEnumerable<GoTurn> ReadTurns(SqliteConnection connection, long minMs)
