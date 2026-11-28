@@ -91,7 +91,11 @@ public sealed record WidgetVisualState(
     string WeeklyRemainingText,
     bool HasWeeklyQuota,
     bool IsDarkTaskbar,
-    bool IsGlowEnabled);
+    bool IsGlowEnabled,
+    // Plugin providers have no built-in mark here: the host sends the logo
+    // path and accent tint (#RRGGBB) along with the state.
+    string? LogoPathData = null,
+    string? TintHex = null);
 
 public sealed record WidgetMenuEntry(
     string CommandId,

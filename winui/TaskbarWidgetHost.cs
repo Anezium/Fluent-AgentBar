@@ -186,7 +186,9 @@ internal sealed class TaskbarWidgetHost : IDisposable
             weeklyQuota?.RemainingText ?? "--",
             weeklyQuota is not null,
             TaskbarTheme.IsDark(),
-            config.WidgetGlowEnabled);
+            config.WidgetGlowEnabled,
+            AppConfigStore.IsPluginProvider(providerName) ? ProviderIcons.PathDataFor(providerName) : null,
+            AppConfigStore.IsPluginProvider(providerName) ? MockUsageData.AccentHexFor(providerName) : null);
     }
 
     private IReadOnlyList<(string Provider, ProfileUsage Profile)> BuildEntries(AppConfig config)

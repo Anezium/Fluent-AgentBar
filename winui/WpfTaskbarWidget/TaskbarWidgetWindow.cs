@@ -455,10 +455,10 @@ internal sealed class TaskbarWidgetWindow
         _primaryFill.Background = new SolidColorBrush(StatusColor(state.PrimaryRemainingPercent, state.IsDarkTaskbar));
         _weeklyFill.Background = new SolidColorBrush(StatusColor(state.WeeklyRemainingPercent, state.IsDarkTaskbar));
 
-        _logo.Data = Geometry.Parse(ProviderPathData.ForProvider(state.ProviderName));
+        _logo.Data = Geometry.Parse(state.LogoPathData ?? ProviderPathData.ForProvider(state.ProviderName));
         _logo.Fill = new SolidColorBrush(
             ProviderPathData.BrandColorFor(state.ProviderName) ?? primaryText);
-        _pill.Background = CreateTintBrush(state.ProviderName, state.IsDarkTaskbar, state.IsGlowEnabled);
+        _pill.Background = CreateTintBrush(state.ProviderName, state.IsDarkTaskbar, state.IsGlowEnabled, state.TintHex);
     }
 
     private static TextBlock CreateTextBlock(double fontSize, FontWeight weight) =>
@@ -524,14 +524,16 @@ internal sealed class TaskbarWidgetWindow
         rest.Width = new GridLength(100 - clamped, GridUnitType.Star);
     }
 
-    private static Brush CreateTintBrush(string providerName, bool dark, bool enabled)
+    private static Brush CreateTintBrush(string providerName, bool dark, bool enabled, string? tintHex = null)
     {
         if (!enabled)
         {
             return Brushes.Transparent;
         }
 
-        Color brand = ProviderPathData.TintColorFor(providerName, dark);
+        Color brand = tintHex is not null && ColorConverter.ConvertFromString(tintHex) is Color tint
+            ? tint
+            : ProviderPathData.TintColorFor(providerName, dark);
         byte alpha = (byte)(dark ? 34 : 26);
         return new LinearGradientBrush(
             new GradientStopCollection

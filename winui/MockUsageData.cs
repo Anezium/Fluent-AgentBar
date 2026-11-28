@@ -403,9 +403,20 @@ internal static class MockUsageData
     internal static readonly Color GrokAccentColor = ParseHexColor("#B4B4B4");
     internal static readonly Color OpenCodeGoAccentColor = ParseHexColor("#A8A39E");
 
+    // Neutral tint for plugin providers without a brand colour.
+    internal static readonly Color PluginAccentColor = ParseHexColor("#A0A6B0");
+
     internal static Color AccentColorFor(string? providerName)
     {
-        return AppConfigStore.NormalizeProvider(providerName) switch
+        string normalized = AppConfigStore.NormalizeProvider(providerName);
+        if (normalized.StartsWith(PluginCatalog.IdPrefix, StringComparison.Ordinal))
+        {
+            return PluginCatalog.Find(normalized)?.Color is string brand
+                ? CalmTint(ParseHexColor(brand))
+                : PluginAccentColor;
+        }
+
+        return normalized switch
         {
             "claude" => ClaudeAccentColor,
             "gemini" => GeminiAccentColor,
@@ -414,6 +425,52 @@ internal static class MockUsageData
             "opencodego" => OpenCodeGoAccentColor,
             _ => CodexAccentColor
         };
+    }
+
+    internal static string AccentHexFor(string? providerName)
+    {
+        Color color = AccentColorFor(providerName);
+        return $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+    }
+
+    // Plugin brand colours range from near-black to white and neon; keep the
+    // hue but bring saturation and lightness into the calm band the native
+    // provider tints use, so bars read on both Mica themes.
+    internal static Color CalmTint(Color brand)
+    {
+        double r = brand.R / 255.0, g = brand.G / 255.0, b = brand.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+        double lightness = (max + min) / 2;
+        double delta = max - min;
+        double saturation = delta == 0 ? 0 : delta / (1 - Math.Abs((2 * lightness) - 1));
+        double hue = delta == 0 ? 0
+            : max == r ? 60 * (((g - b) / delta) % 6)
+            : max == g ? 60 * (((b - r) / delta) + 2)
+            : 60 * (((r - g) / delta) + 4);
+        if (hue < 0)
+        {
+            hue += 360;
+        }
+
+        saturation = Math.Min(saturation, 0.62) * 0.85;
+        lightness = Math.Clamp(lightness, 0.58, 0.72);
+        double chroma = (1 - Math.Abs((2 * lightness) - 1)) * saturation;
+        double x = chroma * (1 - Math.Abs(((hue / 60) % 2) - 1));
+        double m = lightness - (chroma / 2);
+        (double r1, double g1, double b1) = hue switch
+        {
+            < 60 => (chroma, x, 0d),
+            < 120 => (x, chroma, 0d),
+            < 180 => (0d, chroma, x),
+            < 240 => (0d, x, chroma),
+            < 300 => (x, 0d, chroma),
+            _ => (chroma, 0d, x)
+        };
+        return Color.FromArgb(
+            255,
+            (byte)Math.Round((r1 + m) * 255),
+            (byte)Math.Round((g1 + m) * 255),
+            (byte)Math.Round((b1 + m) * 255));
     }
 
     public static ProfileUsage PrimaryProfile => CreatePrimaryProfile(AppConfigStore.Load());

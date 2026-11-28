@@ -39,9 +39,20 @@ internal static class ProviderIcons
 
     // The OpenAI, Cursor, Grok and OpenCode marks are monochrome by design and follow the
     // host theme; Claude and Gemini keep their brand colour.
+    // Generic ring for plugin providers whose CodexBar SVG is not a plain
+    // filled-path drawing.
+    internal const string PluginFallbackPathData =
+        "F0 M128 28 A100 100 0 1 1 127.99 28 Z M128 76 A52 52 0 1 0 128.01 76 Z";
+
     internal static string PathDataFor(string? providerName)
     {
-        return AppConfigStore.NormalizeProvider(providerName) switch
+        string normalized = AppConfigStore.NormalizeProvider(providerName);
+        if (normalized.StartsWith(PluginCatalog.IdPrefix, StringComparison.Ordinal))
+        {
+            return PluginCatalog.Find(normalized)?.Icon?.Data ?? PluginFallbackPathData;
+        }
+
+        return normalized switch
         {
             "claude" => ClaudePathData,
             "gemini" => GeminiPathData,
@@ -62,9 +73,38 @@ internal static class ProviderIcons
     internal static Geometry IconGeometryFor(string providerName, double size)
     {
         Geometry geometry = GeometryFor(providerName);
-        double scale = size / 256.0;
-        geometry.Transform = new ScaleTransform { ScaleX = scale, ScaleY = scale };
+        (double minX, double minY, double width, double height) = ViewBoxFor(providerName);
+        double scale = size / Math.Max(width, height);
+        geometry.Transform = new MatrixTransform
+        {
+            Matrix = new Matrix(
+                scale, 0, 0, scale,
+                (-minX * scale) + ((size - (width * scale)) / 2),
+                (-minY * scale) + ((size - (height * scale)) / 2))
+        };
         return geometry;
+    }
+
+    // Built-in marks are pre-normalised to 256x256; plugin marks keep the
+    // viewBox of their CodexBar SVG.
+    internal static (double MinX, double MinY, double Width, double Height) ViewBoxFor(string? providerName)
+    {
+        string normalized = AppConfigStore.NormalizeProvider(providerName);
+        if (normalized.StartsWith(PluginCatalog.IdPrefix, StringComparison.Ordinal) &&
+            PluginCatalog.Find(normalized)?.Icon?.ViewBox is string viewBox)
+        {
+            double[] parts = viewBox
+                .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)
+                .Select(part => double.TryParse(part, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double value) ? value : double.NaN)
+                .ToArray();
+            if (parts.Length == 4 && parts.All(double.IsFinite) && parts[2] > 0 && parts[3] > 0)
+            {
+                return (parts[0], parts[1], parts[2], parts[3]);
+            }
+        }
+
+        return (0, 0, 256, 256);
     }
 
     internal static Brush BrushForTheme(string providerName, ElementTheme theme)

@@ -236,6 +236,31 @@ public sealed class PluginRuntimeTests
     }
 
     [Fact]
+    public void PluginProvidersGetTheirCodexBarMarkOrTheFallbackRing()
+    {
+        Assert.Equal(PluginCatalog.Find("tavily")!.Icon!.Data, ProviderIcons.PathDataFor("plugin.tavily"));
+        PluginCatalogEntry withoutIcon = PluginCatalog.Entries.First(entry => entry.Icon is null);
+        Assert.Equal(ProviderIcons.PluginFallbackPathData, ProviderIcons.PathDataFor(PluginCatalog.ProviderIdFor(withoutIcon)));
+        Assert.Equal((0, 0, 55, 55), ProviderIcons.ViewBoxFor("plugin.tavily"));
+    }
+
+    [Theory]
+    [InlineData("#1B1B1B")]
+    [InlineData("#FFFFFF")]
+    [InlineData("#FF60FF")]
+    [InlineData("#2A3275")]
+    public void PluginBrandColoursAreCalmedIntoTheTintBand(string brand)
+    {
+        Windows.UI.Color color = MockUsageData.CalmTint(Windows.UI.Color.FromArgb(
+            255,
+            Convert.ToByte(brand[1..3], 16),
+            Convert.ToByte(brand[3..5], 16),
+            Convert.ToByte(brand[5..7], 16)));
+        double lightness = (Math.Max(color.R, Math.Max(color.G, color.B)) + Math.Min(color.R, Math.Min(color.G, color.B))) / 510.0;
+        Assert.InRange(lightness, 0.57, 0.73);
+    }
+
+    [Fact]
     public void CurrencyFormattingMatchesCodexBar()
     {
         Assert.Equal("$1,234.50", PluginRuntime.FormatCurrency(1234.5, "USD"));

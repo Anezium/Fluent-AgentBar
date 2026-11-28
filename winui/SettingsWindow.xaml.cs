@@ -142,7 +142,12 @@ public sealed partial class SettingsWindow : Window
         };
 
         bool usesApiKey = AppConfigStore.IsProvider(profile, "opencodego");
-        Button loginButton = new() { MinWidth = 72, Content = usesApiKey ? "API key" : "Login" };
+        bool isPlugin = AppConfigStore.IsPluginProvider(profile.Provider);
+        Button loginButton = new()
+        {
+            MinWidth = 72,
+            Content = isPlugin ? "Setup" : usesApiKey ? "API key" : "Login"
+        };
         loginButton.Click += async (_, _) => await StartProfileLoginAsync(profileIndex);
 
         Button renameButton = new() { MinWidth = 80, Content = "Rename" };
@@ -171,9 +176,11 @@ public sealed partial class SettingsWindow : Window
         return new CommunityToolkit.WinUI.Controls.SettingsCard
         {
             Header = profile.Label,
-            Description = usesApiKey
-                ? $"{providerName} · {(OpenCodeGoUsageService.ReadApiKey(profile.Home) is null ? "No API key" : "API key saved")}"
-                : $"{providerName} · {AppConfigStore.ProfilePathLabel(profile.Home)}",
+            Description = isPlugin
+                ? $"{providerName} · {PluginCredentialsSummary(profile)}"
+                : usesApiKey
+                    ? $"{providerName} · {(OpenCodeGoUsageService.ReadApiKey(profile.Home) is null ? "No API key" : "API key saved")}"
+                    : $"{providerName} · {AppConfigStore.ProfilePathLabel(profile.Home)}",
             HeaderIcon = new PathIcon
             {
                 Data = ProviderIcons.IconGeometryFor(providerName, 16),
@@ -228,6 +235,27 @@ public sealed partial class SettingsWindow : Window
             Enabled = true
         });
         AppConfigStore.Save(config);
+
+        // Plugin providers need their key or cookie before the first refresh.
+        if (AppConfigStore.IsPluginProvider(newProfile.provider))
+        {
+            await EditPluginCredentialsAsync(config.Profiles.Count - 1);
+        }
+    }
+
+    private static string PluginCredentialsSummary(ProfileConfig profile)
+    {
+        PluginCatalogEntry? entry = PluginCatalog.Find(profile.Provider);
+        if (entry is null)
+        {
+            return "Unknown provider";
+        }
+
+        bool hasSecrets = PluginUsageService.ReadSecrets(entry.Id, profile.Home).Count > 0;
+        bool hasSettings = profile.Settings is { Count: > 0 };
+        return hasSecrets || hasSettings
+            ? entry.UsesCookies ? "Cookie saved" : "Credentials saved"
+            : entry.UsesCookies ? "No cookie" : "No credentials";
     }
 
     private async Task<(string provider, string label, string apiKey)?> PromptForNewProfileAsync()
@@ -262,6 +290,15 @@ public sealed partial class SettingsWindow : Window
                 toolHomeHint.Text =
                     "Paste the API key from opencode.ai/console/go. It is checked once, then kept in " +
                     "Windows Credential Manager. Token history comes from the local opencode data.";
+                toolHomeHint.Visibility = Visibility.Visible;
+            }
+            else if (PluginCatalog.Find(selectedProvider) is { } plugin &&
+                AppConfigStore.IsPluginProvider(selectedProvider))
+            {
+                toolHomeHint.Text = plugin.UsesCookies
+                    ? $"{plugin.Name} reads your signed-in web session: after adding, paste its Cookie header " +
+                      "from the browser's developer tools. It is kept in Windows Credential Manager."
+                    : $"After adding, enter the {plugin.Name} API key. It is kept in Windows Credential Manager.";
                 toolHomeHint.Visibility = Visibility.Visible;
             }
             else if (AppConfigStore.DefaultToolHomeFor(selectedProvider) is string toolHome)
@@ -328,6 +365,39 @@ public sealed partial class SettingsWindow : Window
             tileRow!.Children.Add(tile);
         }
 
+        // CodexBar plugin providers do not fit as tiles; they sit in one
+        // list whose selection replaces the tile choice.
+        List<PluginCatalogEntry> plugins = PluginCatalog.Entries
+            .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        ComboBox pluginBox = new()
+        {
+            PlaceholderText = $"More providers ({plugins.Count})",
+            MinWidth = 280,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = plugins.Select(entry => entry.UsesCookies ? $"{entry.Name} (browser cookie)" : entry.Name).ToList()
+        };
+        pluginBox.SelectionChanged += (_, _) =>
+        {
+            if (pluginBox.SelectedIndex < 0)
+            {
+                return;
+            }
+
+            selectedProvider = PluginCatalog.ProviderIdFor(plugins[pluginBox.SelectedIndex]);
+            foreach (ToggleButton other in tilesByProvider.Values)
+            {
+                other.IsChecked = false;
+            }
+
+            UpdateToolHomeHint();
+            updatePrimaryButton();
+        };
+        foreach (ToggleButton tile in tilesByProvider.Values)
+        {
+            tile.Click += (_, _) => pluginBox.SelectedIndex = -1;
+        }
+
         TextBox nameBox = new()
         {
             PlaceholderText = "Profile name",
@@ -336,6 +406,7 @@ public sealed partial class SettingsWindow : Window
 
         StackPanel content = new() { Spacing = 16, MinWidth = 320 };
         content.Children.Add(tiles);
+        content.Children.Add(pluginBox);
         content.Children.Add(nameBox);
         content.Children.Add(apiKeyBox);
         content.Children.Add(toolHomeHint);
@@ -450,6 +521,10 @@ public sealed partial class SettingsWindow : Window
             {
                 OpenCodeGoUsageService.DeleteApiKey(profile.Home);
             }
+            else if (PluginCatalog.Find(profile.Provider) is { } plugin && AppConfigStore.IsPluginProvider(profile.Provider))
+            {
+                PluginUsageService.DeleteSecrets(plugin.Id, profile.Home);
+            }
         }
     }
 
@@ -463,6 +538,12 @@ public sealed partial class SettingsWindow : Window
 
         ProfileConfig profile = config.Profiles[profileIndex];
         string providerName = AppConfigStore.DisplayNameFor(profile.Provider);
+        if (AppConfigStore.IsPluginProvider(profile.Provider))
+        {
+            await EditPluginCredentialsAsync(profileIndex);
+            return;
+        }
+
         if (AppConfigStore.IsProvider(profile, "opencodego"))
         {
             string? apiKey = await PromptForApiKeyAsync($"{providerName} API key · {profile.Label}");
@@ -532,6 +613,172 @@ public sealed partial class SettingsWindow : Window
 
         ContentDialogResult result = await dialog.ShowAsync();
         return result == ContentDialogResult.Primary ? nameBox.Text : null;
+    }
+
+    // One field per setting the plugin declares (secure ones masked), plus a
+    // Cookie header field for cookie-based providers. Secrets go to the
+    // Credential Manager, plain values to the profile config; blank secure
+    // fields keep what is already saved. The credentials are tried once and
+    // the outcome is reported, but saved either way so an offline machine can
+    // be set up.
+    private async Task EditPluginCredentialsAsync(int profileIndex)
+    {
+        AppConfig config = AppConfigStore.Load();
+        if (profileIndex >= config.Profiles.Count ||
+            PluginCatalog.Find(config.Profiles[profileIndex].Provider) is not { } entry)
+        {
+            return;
+        }
+
+        ProfileConfig profile = config.Profiles[profileIndex];
+        PluginDefinition definition;
+        try
+        {
+            definition = PluginCatalog.DefinitionFor(entry);
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync($"{entry.Name} is unavailable", ex.Message);
+            return;
+        }
+
+        IReadOnlyDictionary<string, string> savedSecrets = PluginUsageService.ReadSecrets(entry.Id, profile.Home);
+        Dictionary<string, string> savedSettings = profile.Settings ?? [];
+        Brush secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        Style caption = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+
+        StackPanel content = new() { Spacing = 12, MinWidth = 340 };
+        List<(string Key, bool Secure, Func<string> Read)> fields = [];
+
+        if (entry.UsesCookies)
+        {
+            string domains = string.Join(", ", definition.CookieDomains);
+            content.Children.Add(new TextBlock
+            {
+                Text = $"Sign in to {domains} in your browser, open the developer tools (F12) → Network, " +
+                    "select a request to the site and copy its Cookie request header (or the whole request as cURL).",
+                TextWrapping = TextWrapping.Wrap,
+                Style = caption,
+                Foreground = secondary
+            });
+            PasswordBox cookieBox = new()
+            {
+                Header = "Cookie header",
+                PlaceholderText = savedSecrets.ContainsKey(PluginUsageService.CookieHeaderKey)
+                    ? "Saved · paste to replace"
+                    : "name=value; other=value"
+            };
+            content.Children.Add(cookieBox);
+            fields.Add((PluginUsageService.CookieHeaderKey, true, () => cookieBox.Password));
+        }
+
+        foreach (PluginSettingDefinition setting in definition.Settings)
+        {
+            if (setting.Secure)
+            {
+                PasswordBox box = new()
+                {
+                    Header = setting.Title,
+                    PlaceholderText = savedSecrets.ContainsKey(setting.Key) ? "Saved · type to replace" : setting.Subtitle ?? string.Empty
+                };
+                content.Children.Add(box);
+                fields.Add((setting.Key, true, () => box.Password));
+            }
+            else
+            {
+                TextBox box = new()
+                {
+                    Header = setting.Title,
+                    PlaceholderText = setting.Subtitle ?? "Optional",
+                    Text = savedSettings.TryGetValue(setting.Key, out string? value) ? value : string.Empty
+                };
+                content.Children.Add(box);
+                fields.Add((setting.Key, false, () => box.Text));
+            }
+        }
+
+        if (entry.DashboardUrl is string dashboard && Uri.TryCreate(dashboard, UriKind.Absolute, out Uri? dashboardUri))
+        {
+            content.Children.Add(new HyperlinkButton
+            {
+                Content = $"Open the {entry.Name} dashboard",
+                NavigateUri = dashboardUri,
+                Padding = new Thickness(0)
+            });
+        }
+
+        content.Children.Add(new TextBlock
+        {
+            Text = "Provider support comes from CodexBar (MIT). Secrets stay in Windows Credential Manager.",
+            TextWrapping = TextWrapping.Wrap,
+            Style = caption,
+            Foreground = secondary
+        });
+
+        ContentDialog dialog = new()
+        {
+            Title = $"{entry.Name} · {profile.Label}",
+            Content = new ScrollViewer { Content = content, MaxHeight = 420 },
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Root.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        Dictionary<string, string> secrets = new(savedSecrets, StringComparer.Ordinal);
+        Dictionary<string, string> settings = new(StringComparer.Ordinal);
+        foreach ((string key, bool secure, Func<string> read) in fields)
+        {
+            string value = read().Trim();
+            if (secure)
+            {
+                if (value.Length > 0)
+                {
+                    secrets[key] = value;
+                }
+            }
+            else if (value.Length > 0)
+            {
+                settings[key] = value;
+            }
+        }
+
+        if (!PluginUsageService.SaveSecrets(entry.Id, profile.Home, secrets))
+        {
+            await ShowMessageAsync("Could not save credentials", "Windows Credential Manager refused to store them.");
+            return;
+        }
+
+        AppConfig latest = AppConfigStore.Load();
+        if (profileIndex < latest.Profiles.Count && latest.Profiles[profileIndex].Home == profile.Home)
+        {
+            latest.Profiles[profileIndex].Settings = settings.Count > 0 ? settings : null;
+            AppConfigStore.Save(latest);
+        }
+
+        string outcome;
+        try
+        {
+            using PluginUsageService service = new();
+            await service.FetchWithInputsAsync(entry, settings, secrets, new FilePluginStorage(entry.Id, profile.Home), CancellationToken.None);
+            outcome = $"{entry.Name} answered; usage shows on the next refresh.";
+        }
+        catch (Exception ex) when (ex is ProviderLoginRequiredException or ProviderStatusException)
+        {
+            outcome = $"Saved, but {entry.Name} reported: {ex.Message}";
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"{entry.Id} credential check failed: {ex.GetType().Name}");
+            outcome = $"Saved. {entry.Name} could not be reached to check it ({ex.GetType().Name}).";
+        }
+
+        await ShowMessageAsync($"{entry.Name} credentials", outcome);
     }
 
     private async Task<string?> PromptForApiKeyAsync(string title)
