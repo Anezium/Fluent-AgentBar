@@ -16,6 +16,9 @@ internal sealed class ProfileConfig
     public string Label { get; set; } = "Main";
     public string Home { get; set; } = AppConfigStore.DefaultCodexProfileHome;
     public bool Enabled { get; set; } = true;
+    // Plain (non-secret) settings for CodexBar plugin providers, keyed by the
+    // plugin's setting key. Secrets stay in the Credential Manager.
+    public Dictionary<string, string>? Settings { get; set; }
 }
 
 internal static class AppConfigStore
@@ -51,6 +54,15 @@ internal static class AppConfigStore
     internal static readonly IReadOnlyList<string> KnownProviders =
         ["codex", "claude", "gemini", "cursor", "grok", "opencodego"];
 
+    // Native providers first, then the CodexBar plugin providers ("plugin.<id>").
+    internal static IReadOnlyList<string> AllProviders =>
+        [.. KnownProviders, .. PluginCatalog.ProviderIds];
+
+    internal static bool IsPluginProvider(string? provider)
+    {
+        return NormalizeProvider(provider).StartsWith(PluginCatalog.IdPrefix, StringComparison.Ordinal);
+    }
+
     private static AppConfigStorePaths DefaultPaths => new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ConfigFolderName),
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), LegacyConfigFolderName)
@@ -85,12 +97,24 @@ internal static class AppConfigStore
             }
         }
 
+        if (trimmed.Length > 0 && PluginCatalog.Find(provider) is { } plugin)
+        {
+            return PluginCatalog.ProviderIdFor(plugin);
+        }
+
         return "codex";
     }
 
     internal static string DisplayNameFor(string? provider)
     {
-        return NormalizeProvider(provider) switch
+        string normalized = NormalizeProvider(provider);
+        if (normalized.StartsWith(PluginCatalog.IdPrefix, StringComparison.Ordinal) &&
+            PluginCatalog.Find(normalized) is { } plugin)
+        {
+            return plugin.Name;
+        }
+
+        return normalized switch
         {
             "claude" => "Claude",
             "gemini" => "Gemini",
@@ -140,6 +164,8 @@ internal static class AppConfigStore
         {
             "claude" => "claude-" + slug,
             "opencodego" => "opencodego-" + slug,
+            _ when normalizedProvider.StartsWith(PluginCatalog.IdPrefix, StringComparison.Ordinal) =>
+                normalizedProvider[PluginCatalog.IdPrefix.Length..] + "-" + slug,
             _ => slug
         };
         return Path.Combine(ConfigDirectory, "profiles", folder);
@@ -500,6 +526,8 @@ internal static class AppConfigStore
         {
             "claude" => "claude-" + slug,
             "opencodego" => "opencodego-" + slug,
+            _ when normalizedProvider.StartsWith(PluginCatalog.IdPrefix, StringComparison.Ordinal) =>
+                normalizedProvider[PluginCatalog.IdPrefix.Length..] + "-" + slug,
             _ => slug
         };
         return Path.Combine(paths.ConfigDirectory, "profiles", folder);

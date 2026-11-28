@@ -19,6 +19,7 @@ public sealed class UsageService : IDisposable
     private readonly CursorUsageService _cursorUsageService = new();
     private readonly GrokUsageService _grokUsageService = new();
     private readonly OpenCodeGoUsageService _openCodeGoUsageService = new();
+    private readonly PluginUsageService _pluginUsageService = new();
     private readonly ModelPricingCatalog _pricingCatalog;
     private readonly TokenStatsService _tokenStatsService;
     private readonly OpenCodeGoTokenStatsService _openCodeGoTokenStatsService;
@@ -179,17 +180,43 @@ public sealed class UsageService : IDisposable
         await AddExternalProviderAsync(providers, enabledProfiles, "opencodego", "O",
             (home, token) => _openCodeGoUsageService.FetchAsync(home, token), cancellationToken);
 
+        // CodexBar plugin providers, in catalog order, only those with an enabled profile.
+        List<string> pluginProviders = enabledProfiles
+            .Select(profile => AppConfigStore.NormalizeProvider(profile.Provider))
+            .Where(provider => provider.StartsWith(PluginCatalog.IdPrefix, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(provider => provider, StringComparer.Ordinal)
+            .ToList();
+        foreach (string provider in pluginProviders)
+        {
+            string badge = AppConfigStore.DisplayNameFor(provider)[..1].ToUpperInvariant();
+            await AddExternalProviderAsync(providers, enabledProfiles, provider, badge,
+                (profile, token) => _pluginUsageService.FetchAsync(profile, token), cancellationToken);
+        }
+
         return providers;
     }
 
     // Gemini, Cursor, Grok and OpenCode Go share one shape: a provider-neutral snapshot that
     // is mapped onto ProfileUsage here so the fetchers stay UI-free.
-    private static async Task AddExternalProviderAsync(
+    private static Task AddExternalProviderAsync(
         List<ProviderUsage> providers,
         IEnumerable<ProfileConfig> enabledProfiles,
         string provider,
         string badge,
         Func<string, CancellationToken, Task<ProviderUsageSnapshot>> fetchSnapshotAsync,
+        CancellationToken cancellationToken)
+    {
+        return AddExternalProviderAsync(providers, enabledProfiles, provider, badge,
+            (ProfileConfig profile, CancellationToken token) => fetchSnapshotAsync(profile.Home, token), cancellationToken);
+    }
+
+    private static async Task AddExternalProviderAsync(
+        List<ProviderUsage> providers,
+        IEnumerable<ProfileConfig> enabledProfiles,
+        string provider,
+        string badge,
+        Func<ProfileConfig, CancellationToken, Task<ProviderUsageSnapshot>> fetchSnapshotAsync,
         CancellationToken cancellationToken)
     {
         Windows.UI.Color accent = MockUsageData.AccentColorFor(provider);
@@ -207,19 +234,26 @@ public sealed class UsageService : IDisposable
 
     private static async Task<ProfileUsage> FetchExternalProfileAsync(
         ProfileConfig profile,
-        Func<string, CancellationToken, Task<ProviderUsageSnapshot>> fetchSnapshotAsync,
+        Func<ProfileConfig, CancellationToken, Task<ProviderUsageSnapshot>> fetchSnapshotAsync,
         Windows.UI.Color accent,
         CancellationToken cancellationToken)
     {
         ProviderUsageSnapshot snapshot;
         try
         {
-            snapshot = await fetchSnapshotAsync(profile.Home, cancellationToken);
+            snapshot = await fetchSnapshotAsync(profile, cancellationToken);
         }
         catch (ProviderLoginRequiredException ex)
         {
             ProviderDiagnostics.Record(profile.Provider, profile.Label, ex);
-            return Unavailable(profile, accent, "Login Required");
+            return AppConfigStore.IsPluginProvider(profile.Provider)
+                ? Unavailable(profile, accent, "Login Required") with { StatusHint = ex.Message }
+                : Unavailable(profile, accent, "Login Required");
+        }
+        catch (ProviderStatusException ex)
+        {
+            ProviderDiagnostics.Record(profile.Provider, profile.Label, ex);
+            return Unavailable(profile, accent) with { StatusHint = ex.Message };
         }
         catch (ProviderUpdateRequiredException ex)
         {
@@ -236,7 +270,7 @@ public sealed class UsageService : IDisposable
         Windows.UI.Color accent)
     {
         List<QuotaGroupUsage> groups = snapshot.Groups
-            .Where(group => group.Windows.Count > 0)
+            .Where(group => group.Windows.Count > 0 || !string.IsNullOrWhiteSpace(group.Note))
             .Select(group => new QuotaGroupUsage(
                 group.Name,
                 group.Windows
@@ -246,7 +280,10 @@ public sealed class UsageService : IDisposable
                         true,
                         window.ResetAt,
                         accent))
-                    .ToList()))
+                    .ToList())
+            {
+                Note = group.Note
+            })
             .ToList();
 
         IReadOnlyList<QuotaWindowUsage> firstWindows = groups.FirstOrDefault()?.Windows ?? [];
@@ -1131,6 +1168,7 @@ public sealed class UsageService : IDisposable
         _cursorUsageService.Dispose();
         _grokUsageService.Dispose();
         _openCodeGoUsageService.Dispose();
+        _pluginUsageService.Dispose();
         _openCodeGoTokenStatsService.Dispose();
         _pricingCatalog.Dispose();
         _fetchLock.Dispose();

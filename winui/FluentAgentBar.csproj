@@ -22,12 +22,19 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- CodexBar provider plugins (MIT), imported by tools/import-codexbar-plugins.py. -->
+    <EmbeddedResource Include="Plugins\**\*.js;Plugins\catalog.json" LogicalName="Plugins/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="Plugins\CODEXBAR-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Remove="FluentAgentBar.Tests\**\*.cs" />
     <Compile Remove="WpfTaskbarWidget\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.251219" />
+    <PackageReference Include="Jint" Version="4.18.1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.20" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.2.0" />
     <ProjectReference Include="WpfTaskbarWidget\WpfTaskbarWidget.csproj" />

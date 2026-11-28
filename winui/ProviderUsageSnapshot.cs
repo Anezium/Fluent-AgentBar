@@ -11,7 +11,12 @@ internal sealed record ProviderQuotaWindow(
 
 internal sealed record ProviderQuotaGroup(
     string Name,
-    IReadOnlyList<ProviderQuotaWindow> Windows);
+    IReadOnlyList<ProviderQuotaWindow> Windows)
+{
+    // Free text under the bars (a balance, plugin detail rows). A group with
+    // a note is shown even without windows.
+    public string? Note { get; init; }
+}
 
 internal sealed record ProviderUsageSnapshot(
     string Plan,
