@@ -495,7 +495,7 @@ public sealed partial class FlyoutWindow : Window
     private void OnProviderHeaderPressed(object sender, PointerRoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: ProviderUsage provider } ||
-            !provider.HasHistory)
+            !provider.HasExpandableContent)
         {
             return;
         }

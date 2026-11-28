@@ -352,6 +352,57 @@
                                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                             Text="{x:Bind Note}"
                                                                             Visibility="{x:Bind NoteVisibility}" />
+                                                                        <ItemsControl
+                                                                            Margin="0,4,0,0"
+                                                                            HorizontalContentAlignment="Stretch"
+                                                                            ItemsSource="{x:Bind Sections}"
+                                                                            Visibility="{x:Bind SectionsVisibility, Mode=OneWay}">
+                                                                            <ItemsControl.ItemsPanel>
+                                                                                <ItemsPanelTemplate>
+                                                                                    <StackPanel Spacing="10" />
+                                                                                </ItemsPanelTemplate>
+                                                                            </ItemsControl.ItemsPanel>
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate x:DataType="local:QuotaDetailSection">
+                                                                                    <StackPanel Spacing="2">
+                                                                                        <TextBlock
+                                                                                            Margin="0,0,0,2"
+                                                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                                            FontWeight="SemiBold"
+                                                                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                                            Text="{x:Bind Title}"
+                                                                                            Visibility="{x:Bind TitleVisibility}" />
+                                                                                        <ItemsControl
+                                                                                            HorizontalContentAlignment="Stretch"
+                                                                                            ItemsSource="{x:Bind Rows}">
+                                                                                            <ItemsControl.ItemsPanel>
+                                                                                                <ItemsPanelTemplate>
+                                                                                                    <StackPanel Spacing="2" />
+                                                                                                </ItemsPanelTemplate>
+                                                                                            </ItemsControl.ItemsPanel>
+                                                                                            <ItemsControl.ItemTemplate>
+                                                                                                <DataTemplate x:DataType="local:QuotaDetailRow">
+                                                                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                                                                        <TextBlock
+                                                                                                            VerticalAlignment="Center"
+                                                                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                                                            Text="{x:Bind Label}"
+                                                                                                            TextTrimming="CharacterEllipsis" />
+                                                                                                        <TextBlock
+                                                                                                            Grid.Column="1"
+                                                                                                            VerticalAlignment="Center"
+                                                                                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                                                            Text="{x:Bind Value}"
+                                                                                                            TextAlignment="Right" />
+                                                                                                    </Grid>
+                                                                                                </DataTemplate>
+                                                                                            </ItemsControl.ItemTemplate>
+                                                                                        </ItemsControl>
+                                                                                    </StackPanel>
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
                                                                     </StackPanel>
                                                                 </DataTemplate>
                                                             </ItemsRepeater.ItemTemplate>

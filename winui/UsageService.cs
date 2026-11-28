@@ -237,6 +237,34 @@ public sealed class UsageService : IDisposable
         }
     }
 
+    // Groups made only of detail rows become collapsible sections of the
+    // first group with bars or a note. When there is no such group the rows
+    // are all there is to show, so they stay as plain, always-visible groups.
+    internal static List<QuotaGroupUsage> FoldDetailSections(List<QuotaGroupUsage> groups)
+    {
+        int anchor = groups.FindIndex(group => group.Windows.Count > 0 || !string.IsNullOrWhiteSpace(group.Note));
+        if (anchor < 0)
+        {
+            return groups;
+        }
+
+        List<QuotaGroupUsage> detailOnly = groups
+            .Where(group => group.Windows.Count == 0 && string.IsNullOrWhiteSpace(group.Note) && group.Rows.Count > 0)
+            .ToList();
+        if (detailOnly.Count == 0)
+        {
+            return groups;
+        }
+
+        List<QuotaGroupUsage> folded = groups.Where(group => !detailOnly.Contains(group)).ToList();
+        int index = folded.IndexOf(groups[anchor]);
+        folded[index] = folded[index] with
+        {
+            Sections = detailOnly.Select(group => new QuotaDetailSection(group.Name, group.Rows)).ToList()
+        };
+        return folded;
+    }
+
     // Sums the profiles' provider-reported days into one chart (same currency
     // within a provider).
     internal static IReadOnlyList<DailyTokenStats>? MergeDailyHistory(IEnumerable<ProfileUsage> profiles)
@@ -322,6 +350,7 @@ public sealed class UsageService : IDisposable
             })
             .ToList();
 
+        groups = FoldDetailSections(groups);
         IReadOnlyList<QuotaWindowUsage> firstWindows = groups.FirstOrDefault()?.Windows ?? [];
         QuotaWindowUsage? primary = firstWindows.ElementAtOrDefault(0);
         QuotaWindowUsage? secondary = firstWindows.ElementAtOrDefault(1);

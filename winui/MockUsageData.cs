@@ -36,6 +36,11 @@ public sealed record ProviderUsage(
             }
 
             _isHistoryExpanded = value;
+            foreach (QuotaGroupUsage group in Profiles.SelectMany(profile => profile.QuotaGroups ?? []))
+            {
+                group.DetailsExpanded = value;
+            }
+
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsHistoryExpanded)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HistoryVisibility)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HistoryChevronGlyph)));
@@ -52,7 +57,13 @@ public sealed record ProviderUsage(
         History is not null &&
         History.Any(day => day.Stats.TotalInputTokens + day.Stats.OutputTokens > 0);
 
-    public Visibility HistoryToggleVisibility => HasHistory ? Visibility.Visible : Visibility.Collapsed;
+    // Detail rows (plugin sections) fold away with the chart.
+    public bool HasCollapsibleDetails =>
+        Profiles.Any(profile => profile.QuotaGroups?.Any(group => group.Sections.Count > 0) == true);
+
+    public bool HasExpandableContent => HasHistory || HasCollapsibleDetails;
+
+    public Visibility HistoryToggleVisibility => HasExpandableContent ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HistoryVisibility => HasHistory && IsHistoryExpanded ? Visibility.Visible : Visibility.Collapsed;
     public string HistoryChevronGlyph => IsHistoryExpanded ? "\uE70E" : "\uE70D";
 
@@ -200,8 +211,37 @@ public sealed record QuotaWindowUsage(
 
 public sealed record QuotaGroupUsage(
     string Name,
-    IReadOnlyList<QuotaWindowUsage> Windows)
+    IReadOnlyList<QuotaWindowUsage> Windows) : INotifyPropertyChanged
 {
+    private bool _detailsExpanded;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    // Set by the provider card's expand toggle: detail rows show only when
+    // the card is expanded, and a group made only of rows hides entirely.
+    public bool DetailsExpanded
+    {
+        get => _detailsExpanded;
+        set
+        {
+            if (_detailsExpanded == value)
+            {
+                return;
+            }
+
+            _detailsExpanded = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SectionsVisibility)));
+        }
+    }
+
+    // Plugin detail sections folded under this group's bars; they show only
+    // while the provider card is expanded (inside the group's StackPanel, so a
+    // hidden section leaves no gap).
+    public IReadOnlyList<QuotaDetailSection> Sections { get; init; } = [];
+
+    public Visibility SectionsVisibility =>
+        Sections.Count > 0 && DetailsExpanded ? Visibility.Visible : Visibility.Collapsed;
+
     public Visibility NameVisibility => string.IsNullOrWhiteSpace(Name)
         ? Visibility.Collapsed
         : Visibility.Visible;
@@ -246,6 +286,11 @@ public sealed record QuotaGroupUsage(
 }
 
 public sealed record QuotaDetailRow(string Label, string Value);
+
+public sealed record QuotaDetailSection(string Title, IReadOnlyList<QuotaDetailRow> Rows)
+{
+    public Visibility TitleVisibility => string.IsNullOrWhiteSpace(Title) ? Visibility.Collapsed : Visibility.Visible;
+}
 
 // "01:00" for a reset later today, otherwise weekday, day and month
 // ("mar 1 déc 01:00") so weekly and monthly resets read unambiguously.
