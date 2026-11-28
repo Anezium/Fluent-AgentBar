@@ -76,6 +76,52 @@ public sealed class DevinMistralPluginTests
     }
 
     [Fact]
+    public async Task DevinTriesDetectedOrganizationsUntilOneIsAccepted()
+    {
+        List<(string Path, string? OrgHeader)> attempts = [];
+        using PluginUsageService service = CreateService(request =>
+        {
+            string? orgHeader = request.Headers.TryGetValues("x-cog-org-id", out IEnumerable<string>? values) ? values.Single() : null;
+            attempts.Add((request.RequestUri!.AbsolutePath, orgHeader));
+            return request.RequestUri.AbsolutePath == "/api/org/team-x/billing/quota/usage" && orgHeader is null
+                ? Json(HttpStatusCode.OK, """{"weekly_percentage":20}""")
+                : Json(HttpStatusCode.Forbidden, """{"detail":"No organizations found for auth1 user"}""");
+        });
+
+        ProviderUsageSnapshot snapshot = await FetchAsync(
+            service,
+            "devin",
+            settings: new()
+            {
+                ["DEVIN_ORG_CANDIDATES"] = """[{"slug":null,"id":"org-stale0000000"},{"slug":"team-x","id":null}]"""
+            },
+            secrets: new() { ["DEVIN_BEARER_TOKEN"] = "auth1_token" });
+
+        Assert.Equal(80, snapshot.Groups[0].Windows.Single().RemainingPercent);
+        Assert.Equal(
+            [
+                ("/api/org-stale0000000/billing/quota/usage", "org-stale0000000"),
+                ("/api/organizations/org-stale0000000/billing/quota/usage", "org-stale0000000"),
+                ("/api/org/team-x/billing/quota/usage", (string?)null)
+            ],
+            attempts);
+    }
+
+    [Fact]
+    public async Task DevinReportsWhenNoDetectedOrganizationIsAccepted()
+    {
+        using PluginUsageService service = CreateService(_ =>
+            Json(HttpStatusCode.Forbidden, """{"detail":"No organizations found for auth1 user"}"""));
+
+        ProviderLoginRequiredException error = await Assert.ThrowsAsync<ProviderLoginRequiredException>(() => FetchAsync(
+            service,
+            "devin",
+            settings: new() { ["DEVIN_ORG_CANDIDATES"] = """[{"slug":"a","id":"org-aaaaaaaa1"}]""" },
+            secrets: new() { ["DEVIN_BEARER_TOKEN"] = "tok" }));
+        Assert.Contains("any detected organization", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task DevinWithoutOrganizationIsLoginRequired()
     {
         using PluginUsageService service = CreateService(_ => Json(HttpStatusCode.OK, "{}"));

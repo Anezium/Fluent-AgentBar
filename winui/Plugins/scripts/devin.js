@@ -20,6 +20,9 @@ defineProvider({
       subtitle: "x-cog-org-id (org-… / org_…), slug or org URL",
       type: "plain",
     },
+    // Filled by the Fluent AgentBar browser bridge: every organization found
+    // in app.devin.ai's localStorage, as [{ slug, id }], best first.
+    { key: "DEVIN_ORG_CANDIDATES", title: "Detected organizations", type: "plain" },
   ],
   capabilities: ["http-status"],
   async fetchUsage(ctx) {
@@ -45,37 +48,65 @@ defineProvider({
       if (value.startsWith("org/") || value.startsWith("organizations/")) return value;
       return isInternalId(value) ? `organizations/${value}` : `org/${value}`;
     };
-    const organization = normalizeOrganization(ctx.settings.get("DEVIN_ORGANIZATION"));
-    if (!organization) {
-      throw ctx.fail.missingCredential(
-        "Set the Devin Organization: the x-cog-org-id header (org-… or org_…) of a successful quota request.",
+    // Organizations to try: the one typed in Settings first, then those the
+    // browser bridge detected. Each becomes one or more (path, x-cog-org-id)
+    // attempts, as CodexBar builds them.
+    const candidates = [];
+    const manual = normalizeOrganization(ctx.settings.get("DEVIN_ORGANIZATION"));
+    if (manual) {
+      candidates.push(
+        manual.startsWith("organizations/")
+          ? { slug: null, id: manual.slice("organizations/".length) }
+          : { slug: manual.replace(/^org\//, ""), id: null },
       );
     }
-    const internalId = organization.startsWith("organizations/")
-      ? organization.slice("organizations/".length)
-      : null;
-
-    const paths = [];
-    if (internalId) paths.push(`${internalId}/billing/quota/usage`);
-    paths.push(`${organization}/billing/quota/usage`);
-    if (organization.startsWith("org/")) paths.push(`${organization.slice(4)}/billing/quota/usage`);
-    if (!organization.startsWith("org/") && !organization.startsWith("organizations/")) {
-      paths.push(`org/${organization}/billing/quota/usage`);
+    try {
+      for (const found of JSON.parse(ctx.settings.get("DEVIN_ORG_CANDIDATES") || "[]")) {
+        const slug = typeof found?.slug === "string" && found.slug.trim() ? found.slug.trim() : null;
+        const id = typeof found?.id === "string" && isInternalId(found.id.trim()) ? found.id.trim() : null;
+        if (slug || id) candidates.push({ slug, id });
+      }
+    } catch {}
+    if (candidates.length === 0) {
+      throw ctx.fail.missingCredential(
+        "Set the Devin Organization: the x-cog-org-id header (org-… or org_…) of a successful quota request, " +
+          "or send the session again from the Fluent AgentBar browser extension.",
+      );
     }
-    if (internalId) paths.push(`organizations/${internalId}/billing/quota/usage`);
 
-    const headers = {
+    const attempts = [];
+    const seen = new Set();
+    const attempt = (path, id) => {
+      const key = `${path}|${id || ""}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        attempts.push({ path, id });
+      }
+    };
+    for (const { slug, id } of candidates) {
+      if (id) attempt(`${id}/billing/quota/usage`, id);
+      if (slug) {
+        if (id) attempt(`org/${slug}/billing/quota/usage`, id);
+        attempt(`org/${slug}/billing/quota/usage`, null);
+        attempt(`${slug}/billing/quota/usage`, null);
+      }
+      if (id) attempt(`organizations/${id}/billing/quota/usage`, id);
+    }
+
+    const baseHeaders = {
       Accept: "application/json",
       "Accept-Language": "en-US,en;q=0.9",
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
       Authorization: `Bearer ${token}`,
     };
-    if (internalId) headers["x-cog-org-id"] = internalId;
 
     let lastError = null;
+    let organizationRejected = false;
     let data = null;
-    for (const path of [...new Set(paths)]) {
+    let organization = null;
+    for (const { path, id } of attempts.slice(0, 12)) {
+      const headers = id ? { ...baseHeaders, "x-cog-org-id": id } : baseHeaders;
       const response = await ctx.http.get(`https://app.devin.ai/api/${path}`, { headers });
       if (response.status === 200) {
         try {
@@ -83,6 +114,7 @@ defineProvider({
         } catch {
           throw ctx.fail.parseFailure("Devin returned an unreadable quota response.");
         }
+        organization = path.replace(/\/billing\/quota\/usage$/, "");
         break;
       }
       if (response.status === 401 || response.status === 403) {
@@ -91,16 +123,22 @@ defineProvider({
           detail = JSON.parse(response.bodyText).detail;
         } catch {}
         if (detail === "No organizations found for auth1 user") {
-          throw ctx.fail.missingCredential(
-            "Devin needs the internal organization ID: copy the x-cog-org-id header of a successful " +
-              "billing/quota/usage request into Organization.",
-          );
+          // This organization is not one the session belongs to: try the next.
+          organizationRejected = true;
+          continue;
         }
         throw ctx.fail.authenticationExpired(
           `Devin rejected the session token (invalid or expired). ${manualHelp}`,
         );
       }
       lastError = ctx.fail.apiFailure(`Devin API error: HTTP ${response.status}`);
+    }
+    if (data === null && organizationRejected) {
+      throw ctx.fail.missingCredential(
+        "Devin did not accept any detected organization. Open the organization's Usage & Limits page on " +
+          "app.devin.ai, send the session again from the browser extension, or copy the x-cog-org-id header " +
+          "of a successful billing/quota/usage request into Organization.",
+      );
     }
     if (data === null) throw lastError || ctx.fail.apiFailure("No Devin quota endpoint succeeded.");
 

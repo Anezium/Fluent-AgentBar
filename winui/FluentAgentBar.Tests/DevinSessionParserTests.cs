@@ -24,6 +24,26 @@ public sealed class DevinSessionParserTests
     }
 
     [Fact]
+    public void CollectsEveryOrganizationCandidateCompletePairsFirst()
+    {
+        DevinSessionParser.Session? session = DevinSessionParser.Parse(new Dictionary<string, string>
+        {
+            ["devin-auth1_session"] = $$"""{"token":"{{Auth1Token}}"}""",
+            ["cache-org_LONELY12345"] = "{}",
+            ["post-auth-org_name-team-x"] = """{"orgName":"team-x","internalOrgId":"org-ZZZZ99999999"}""",
+            ["last-internal-org-for-external-org-v1-solo"] = "null"
+        });
+
+        Assert.Equal(
+            [
+                new DevinSessionParser.OrganizationCandidate("team-x", "org-ZZZZ99999999"),
+                new DevinSessionParser.OrganizationCandidate("solo", null),
+                new DevinSessionParser.OrganizationCandidate(null, "org_LONELY12345")
+            ],
+            session!.Candidates);
+    }
+
+    [Fact]
     public void FallsBackToAuth0AccessToken()
     {
         DevinSessionParser.Session? session = DevinSessionParser.Parse(new Dictionary<string, string>

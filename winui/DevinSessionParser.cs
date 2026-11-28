@@ -11,7 +11,15 @@ internal static partial class DevinSessionParser
     internal const string Origin = "app.devin.ai";
     private const string ExternalOrgPrefix = "last-internal-org-for-external-org-v1-";
 
-    internal sealed record Session(string Token, string? Organization, string? InternalOrganizationId);
+    internal sealed record Session(string Token, string? Organization, string? InternalOrganizationId)
+    {
+        // Every organization the page knows about, best first. The Devin
+        // plugin tries them in turn: a stored internal ID can belong to another
+        // organization than the one the session is a member of.
+        public IReadOnlyList<OrganizationCandidate> Candidates { get; init; } = [];
+    }
+
+    internal sealed record OrganizationCandidate(string? Slug, string? InternalId);
 
     // Keys worth sending from the page: everything else in app.devin.ai's
     // localStorage stays in the browser.
@@ -34,7 +42,7 @@ internal static partial class DevinSessionParser
         }
 
         (string? organization, string? internalId) = OrganizationInfo(storage);
-        return new Session(token, organization, internalId);
+        return new Session(token, organization, internalId) { Candidates = AllCandidates(storage, organization, internalId) };
     }
 
     // The value stored for Devin's Organization setting: the internal org ID
@@ -197,6 +205,68 @@ internal static partial class DevinSessionParser
         }
 
         return firstInternalId is null ? (null, null) : ($"organizations/{firstInternalId}", firstInternalId);
+    }
+
+    private static List<OrganizationCandidate> AllCandidates(
+        Dictionary<string, string> storage,
+        string? organization,
+        string? internalId)
+    {
+        List<OrganizationCandidate> all = [];
+        void Add(string? slug, string? id)
+        {
+            if ((slug is null && id is null) || all.Any(existing => existing.Slug == slug && existing.InternalId == id))
+            {
+                return;
+            }
+
+            all.Add(new OrganizationCandidate(slug, id));
+        }
+
+        Add(organization?.StartsWith("org/", StringComparison.Ordinal) == true ? organization[4..] : null, internalId);
+        foreach ((string key, string value) in storage.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            int index = key.IndexOf(ExternalOrgPrefix, StringComparison.Ordinal);
+            if (index >= 0)
+            {
+                string slug = key[(index + ExternalOrgPrefix.Length)..];
+                Add(slug is "" or "null" ? null : slug, CleanedOrgId(value));
+                continue;
+            }
+
+            List<(string? Slug, string? InternalId)> found = [];
+            int nameIndex = key.IndexOf("-org_name-", StringComparison.Ordinal);
+            Match keyId = OrgIdPattern().Match(key);
+            string? keySlug = nameIndex >= 0 ? CleanedSlug(key[(nameIndex + "-org_name-".Length)..]) : null;
+            string? keyInternalId = keyId.Success ? CleanedOrgId(keyId.Value) : null;
+            if (keySlug is not null || keyInternalId is not null)
+            {
+                found.Add((keySlug, keyInternalId));
+            }
+
+            if (Json(value) is JsonElement json)
+            {
+                CollectCandidates(json, found);
+            }
+
+            foreach ((string? slug, string? id) in found)
+            {
+                Add(slug, id);
+            }
+        }
+
+        // A slug-only or ID-only entry adds nothing when a complete pair already
+        // names the same organization.
+        List<OrganizationCandidate> snapshot = [.. all];
+        all.RemoveAll(candidate =>
+            (candidate.InternalId is null && snapshot.Any(other => other.InternalId is not null && other.Slug == candidate.Slug)) ||
+            (candidate.Slug is null && snapshot.Any(other => other.Slug is not null && other.InternalId == candidate.InternalId)));
+
+        // Complete pairs first, then slugs (the slug path needs no ID), then bare IDs.
+        return all
+            .OrderBy(candidate => candidate.Slug is not null && candidate.InternalId is not null ? 0 : candidate.Slug is not null ? 1 : 2)
+            .Take(8)
+            .ToList();
     }
 
     private static void CollectCandidates(JsonElement element, List<(string? Slug, string? InternalId)> candidates)

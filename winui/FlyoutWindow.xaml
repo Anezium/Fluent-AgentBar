@@ -309,12 +309,16 @@
                                                                         </ItemsControl>
                                                                         <TextBlock
                                                                             HorizontalAlignment="Right"
+                                                                            TextAlignment="Right"
+                                                                            TextWrapping="Wrap"
                                                                             FontSize="11"
                                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                             Text="{x:Bind ResetsText}"
                                                                             Visibility="{x:Bind ResetsVisibility}" />
                                                                         <TextBlock
                                                                             HorizontalAlignment="Right"
+                                                                            TextAlignment="Right"
+                                                                            TextWrapping="Wrap"
                                                                             FontSize="11"
                                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                             Text="{x:Bind Note}"

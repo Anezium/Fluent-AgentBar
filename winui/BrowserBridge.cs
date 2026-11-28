@@ -278,7 +278,13 @@ internal static class BrowserBridge
             return Error("Add a Devin profile in Fluent AgentBar first.");
         }
 
-        string? organization = DevinSessionParser.OrganizationSetting(session);
+        string candidatesJson = JsonSerializer.Serialize(
+            session.Candidates.Select(candidate => new { slug = candidate.Slug, id = candidate.InternalId }),
+            JsonOptions);
+        HashSet<string> detectedIds = session.Candidates
+            .Select(candidate => candidate.InternalId)
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
         int saved = 0;
         foreach (ProfileConfig profile in profiles)
         {
@@ -291,12 +297,14 @@ internal static class BrowserBridge
                 continue;
             }
 
-            // An organization the user typed in Setup wins over the detected one.
             profile.Settings ??= [];
-            if (organization is not null &&
-                (!profile.Settings.TryGetValue("DEVIN_ORGANIZATION", out string? existing) || string.IsNullOrWhiteSpace(existing)))
+            profile.Settings["DEVIN_ORG_CANDIDATES"] = candidatesJson;
+            // Organization is the user's manual override. An ID that an earlier
+            // bridge version detected and stored there is dropped so the full
+            // candidate list decides.
+            if (profile.Settings.TryGetValue("DEVIN_ORGANIZATION", out string? existing) && detectedIds.Contains(existing.Trim()))
             {
-                profile.Settings["DEVIN_ORGANIZATION"] = organization;
+                profile.Settings.Remove("DEVIN_ORGANIZATION");
             }
 
             saved++;
@@ -309,7 +317,13 @@ internal static class BrowserBridge
 
         AppConfigStore.Save(config);
         return JsonSerializer.Serialize(
-            new { type = "saved", provider = "devin", profiles = saved, organization = organization is not null },
+            new
+            {
+                type = "saved",
+                provider = "devin",
+                profiles = saved,
+                organizations = session.Candidates.Select(candidate => candidate.Slug ?? candidate.InternalId).ToArray()
+            },
             JsonOptions);
     }
 

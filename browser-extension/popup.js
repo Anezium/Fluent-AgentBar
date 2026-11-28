@@ -108,7 +108,13 @@ async function sendProvider(provider, button) {
     }
     const count = response && response.profiles ? response.profiles : 1;
     button.textContent = "Sent ✓";
-    setStatus(`${provider.name}: saved to ${count} profile${count === 1 ? "" : "s"}. Fluent AgentBar will refresh.`, "ok");
+    const organizations = response && Array.isArray(response.organizations) && response.organizations.length
+      ? ` Organizations found: ${response.organizations.join(", ")}.`
+      : "";
+    setStatus(
+      `${provider.name}: saved to ${count} profile${count === 1 ? "" : "s"}.${organizations} Fluent AgentBar will refresh.`,
+      "ok",
+    );
   } catch (error) {
     button.disabled = false;
     button.textContent = "Send";

@@ -43,7 +43,7 @@ internal sealed record PluginDefinition(
     // Settings CodexBar's host fills itself (localised messages, app version);
     // they are not shown to the user.
     internal static readonly IReadOnlySet<string> HostFilledSettings =
-        new HashSet<string>(StringComparer.Ordinal) { "MESSAGES", "CLIENT_VERSION" };
+        new HashSet<string>(StringComparer.Ordinal) { "MESSAGES", "CLIENT_VERSION", "DEVIN_ORG_CANDIDATES" };
 }
 
 // What one profile hands a plugin: plain settings, secrets (API keys, manual
