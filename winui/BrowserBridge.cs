@@ -124,6 +124,7 @@ internal static class BrowserBridge
         return type switch
         {
             "hello" => ProvidersResponse(),
+            "localStorage" => SaveLocalStorage(request),
             "cookies" => SaveCookies(request),
             _ => Error($"Unknown request '{type}'.")
         };
@@ -151,7 +152,24 @@ internal static class BrowserBridge
                 continue;
             }
 
-            providers.Add(new { id = entry.Id, name = entry.Name, domains, profiles = profileCount });
+            providers.Add(new { id = entry.Id, name = entry.Name, kind = "cookies", domains, profiles = profileCount });
+        }
+
+        // Providers whose session lives in the site's localStorage (read on an
+        // open tab of that site), not in cookies.
+        int devinProfiles = config.Profiles.Count(profile =>
+            profile.Enabled && AppConfigStore.IsProvider(profile, PluginCatalog.IdPrefix + "devin"));
+        if (devinProfiles > 0)
+        {
+            providers.Add(new
+            {
+                id = "devin",
+                name = "Devin",
+                kind = "localStorage",
+                domains = new[] { DevinSessionParser.Origin },
+                keyPattern = DevinKeyPattern,
+                profiles = devinProfiles
+            });
         }
 
         return JsonSerializer.Serialize(new { type = "providers", providers }, JsonOptions);
@@ -217,6 +235,82 @@ internal static class BrowserBridge
         }
 
         return JsonSerializer.Serialize(new { type = "saved", provider = entry.Id, profiles = saved }, JsonOptions);
+    }
+
+    // Mirrors DevinSessionParser.IsRelevantKey so the page only hands over the
+    // session and organization keys; the host filters again on receipt.
+    private const string DevinKeyPattern =
+        "auth1_session$|auth0spajs@@::|last-internal-org-for-external-org-v1-|-org_name-|org[-_][A-Za-z0-9]{8,}";
+
+    private static string SaveLocalStorage(JsonElement request)
+    {
+        string? providerId = request.TryGetProperty("provider", out JsonElement providerElement) && providerElement.ValueKind == JsonValueKind.String
+            ? providerElement.GetString()
+            : null;
+        if (!string.Equals(providerId, "devin", StringComparison.Ordinal))
+        {
+            return Error("Unknown localStorage provider.");
+        }
+
+        Dictionary<string, string> entries = new(StringComparer.Ordinal);
+        if (request.TryGetProperty("entries", out JsonElement entriesElement) && entriesElement.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in entriesElement.EnumerateObject())
+            {
+                if (entry.Value.ValueKind == JsonValueKind.String && DevinSessionParser.IsRelevantKey(entry.Name))
+                {
+                    entries[entry.Name] = entry.Value.GetString()!;
+                }
+            }
+        }
+
+        if (DevinSessionParser.Parse(entries) is not { } session)
+        {
+            return Error("No Devin session found on app.devin.ai. Sign in there, open Usage & Limits, then click Send again.");
+        }
+
+        AppConfig config = AppConfigStore.Load();
+        List<ProfileConfig> profiles = config.Profiles
+            .Where(profile => profile.Enabled && AppConfigStore.IsProvider(profile, PluginCatalog.IdPrefix + "devin"))
+            .ToList();
+        if (profiles.Count == 0)
+        {
+            return Error("Add a Devin profile in Fluent AgentBar first.");
+        }
+
+        string? organization = DevinSessionParser.OrganizationSetting(session);
+        int saved = 0;
+        foreach (ProfileConfig profile in profiles)
+        {
+            Dictionary<string, string> secrets = new(PluginUsageService.ReadSecrets("devin", profile.Home), StringComparer.Ordinal)
+            {
+                ["DEVIN_BEARER_TOKEN"] = session.Token
+            };
+            if (!PluginUsageService.SaveSecrets("devin", profile.Home, secrets))
+            {
+                continue;
+            }
+
+            // An organization the user typed in Setup wins over the detected one.
+            profile.Settings ??= [];
+            if (organization is not null &&
+                (!profile.Settings.TryGetValue("DEVIN_ORGANIZATION", out string? existing) || string.IsNullOrWhiteSpace(existing)))
+            {
+                profile.Settings["DEVIN_ORGANIZATION"] = organization;
+            }
+
+            saved++;
+        }
+
+        if (saved == 0)
+        {
+            return Error("Windows Credential Manager refused to store the Devin session.");
+        }
+
+        AppConfigStore.Save(config);
+        return JsonSerializer.Serialize(
+            new { type = "saved", provider = "devin", profiles = saved, organization = organization is not null },
+            JsonOptions);
     }
 
     private static IReadOnlyList<string> CookieDomains(PluginCatalogEntry entry)

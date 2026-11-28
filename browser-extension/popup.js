@@ -38,6 +38,31 @@ async function cookieHeaderFor(domains) {
   return [...pairs.entries()].map(([name, value]) => `${name}=${value}`).join("; ");
 }
 
+// Devin keeps its session in app.devin.ai's localStorage, not in cookies:
+// read only the matching keys on an open tab of that site.
+async function localStorageFor(provider) {
+  const origin = provider.domains[0];
+  const tabs = await chrome.tabs.query({ url: `https://${origin}/*` });
+  if (tabs.length === 0) {
+    await chrome.tabs.create({ url: `https://${origin}/` });
+    throw new Error(`Opened ${origin}. Sign in there, then click Send again.`);
+  }
+  const [injection] = await chrome.scripting.executeScript({
+    target: { tabId: tabs[0].id },
+    func: (pattern) => {
+      const matcher = new RegExp(pattern);
+      const entries = {};
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index);
+        if (key !== null && matcher.test(key)) entries[key] = localStorage.getItem(key);
+      }
+      return entries;
+    },
+    args: [provider.keyPattern],
+  });
+  return (injection && injection.result) || {};
+}
+
 function setStatus(text, className) {
   statusEl.textContent = text;
   statusEl.className = className || "";
@@ -70,11 +95,17 @@ async function sendProvider(provider, button) {
   button.disabled = true;
   button.textContent = "…";
   try {
-    const header = await cookieHeaderFor(provider.domains);
-    if (!header) {
-      throw new Error(`No cookies for ${provider.domains.join(", ")}. Sign in there first.`);
+    let response;
+    if (provider.kind === "localStorage") {
+      const entries = await localStorageFor(provider);
+      response = await send({ type: "localStorage", provider: provider.id, entries });
+    } else {
+      const header = await cookieHeaderFor(provider.domains);
+      if (!header) {
+        throw new Error(`No cookies for ${provider.domains.join(", ")}. Sign in there first.`);
+      }
+      response = await send({ type: "cookies", provider: provider.id, header });
     }
-    const response = await send({ type: "cookies", provider: provider.id, header });
     const count = response && response.profiles ? response.profiles : 1;
     button.textContent = "Sent ✓";
     setStatus(`${provider.name}: saved to ${count} profile${count === 1 ? "" : "s"}. Fluent AgentBar will refresh.`, "ok");
