@@ -13,15 +13,29 @@ internal sealed record ProviderQuotaGroup(
     string Name,
     IReadOnlyList<ProviderQuotaWindow> Windows)
 {
-    // Free text under the bars (a balance, plugin detail rows). A group with
-    // a note is shown even without windows.
+    // Free text under the bars (a balance, reset descriptions). A group with
+    // a note or rows is shown even without windows.
     public string? Note { get; init; }
+
+    // "Label ... value" lines (plugin detail sections).
+    public IReadOnlyList<ProviderDetailRow> Rows { get; init; } = [];
 }
+
+internal sealed record ProviderDetailRow(string Label, string Value);
+
+// One day of provider-reported usage, for the history chart.
+internal sealed record ProviderDailyUsage(DateTime Date, long InputTokens, long OutputTokens, long CachedTokens, double Cost);
 
 internal sealed record ProviderUsageSnapshot(
     string Plan,
     string Email,
-    IReadOnlyList<ProviderQuotaGroup> Groups);
+    IReadOnlyList<ProviderQuotaGroup> Groups)
+{
+    public IReadOnlyList<ProviderDailyUsage> Daily { get; init; } = [];
+
+    // Symbol for Daily costs ("$", "€", ...).
+    public string CurrencySymbol { get; init; } = "$";
+}
 
 // Thrown when the provider has no usable local credentials; the profile is
 // shown as "Login Required" instead of a generic unavailable state.

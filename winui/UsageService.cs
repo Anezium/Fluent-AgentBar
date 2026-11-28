@@ -228,8 +228,43 @@ public sealed class UsageService : IDisposable
 
         if (profiles.Count > 0)
         {
-            providers.Add(new ProviderUsage(AppConfigStore.DisplayNameFor(provider), badge, profiles));
+            IReadOnlyList<DailyTokenStats>? history = MergeDailyHistory(profiles);
+            providers.Add(new ProviderUsage(AppConfigStore.DisplayNameFor(provider), badge, profiles)
+            {
+                History = history,
+                Tokens = history?.LastOrDefault(day => day.Date == DateTime.Today)?.Stats
+            });
         }
+    }
+
+    // Sums the profiles' provider-reported days into one chart (same currency
+    // within a provider).
+    internal static IReadOnlyList<DailyTokenStats>? MergeDailyHistory(IEnumerable<ProfileUsage> profiles)
+    {
+        List<IReadOnlyList<DailyTokenStats>> histories = profiles
+            .Select(profile => profile.DailyHistory)
+            .OfType<IReadOnlyList<DailyTokenStats>>()
+            .Where(history => history.Count > 0)
+            .ToList();
+        if (histories.Count == 0)
+        {
+            return null;
+        }
+
+        string symbol = histories[0][0].Stats.CurrencySymbol;
+        return histories
+            .SelectMany(history => history)
+            .GroupBy(day => day.Date)
+            .OrderBy(group => group.Key)
+            .Select(group => new DailyTokenStats(group.Key, new TokenStats(
+                group.Sum(day => day.Stats.InputTokens),
+                group.Sum(day => day.Stats.OutputTokens),
+                group.Sum(day => day.Stats.CacheReadTokens),
+                group.Sum(day => day.Stats.CacheCreationTokens),
+                group.Sum(day => day.Stats.CostUsd),
+                0,
+                symbol)))
+            .ToList();
     }
 
     private static async Task<ProfileUsage> FetchExternalProfileAsync(
@@ -270,7 +305,7 @@ public sealed class UsageService : IDisposable
         Windows.UI.Color accent)
     {
         List<QuotaGroupUsage> groups = snapshot.Groups
-            .Where(group => group.Windows.Count > 0 || !string.IsNullOrWhiteSpace(group.Note))
+            .Where(group => group.Windows.Count > 0 || group.Rows.Count > 0 || !string.IsNullOrWhiteSpace(group.Note))
             .Select(group => new QuotaGroupUsage(
                 group.Name,
                 group.Windows
@@ -282,7 +317,8 @@ public sealed class UsageService : IDisposable
                         accent))
                     .ToList())
             {
-                Note = group.Note
+                Note = group.Note,
+                Rows = group.Rows.Select(row => new QuotaDetailRow(row.Label, row.Value)).ToList()
             })
             .ToList();
 
@@ -307,7 +343,14 @@ public sealed class UsageService : IDisposable
             WeeklyQuotaLabel = secondary?.Label ?? string.Empty,
             PrimaryResetAt = primary?.ResetAt,
             WeeklyResetAt = secondary?.ResetAt,
-            QuotaGroups = groups.Count > 0 ? groups : null
+            QuotaGroups = groups.Count > 0 ? groups : null,
+            DailyHistory = snapshot.Daily.Count == 0
+                ? null
+                : snapshot.Daily
+                    .Select(day => new DailyTokenStats(
+                        day.Date,
+                        new TokenStats(day.InputTokens, day.OutputTokens, day.CachedTokens, 0, day.Cost, 0, snapshot.CurrencySymbol)))
+                    .ToList()
         };
     }
 

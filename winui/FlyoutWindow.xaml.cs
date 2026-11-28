@@ -53,7 +53,7 @@ public sealed partial class FlyoutWindow : Window
         _usageService = usageService;
         if (Environment.GetCommandLineArgs().Any(arg => arg.Equals("--expand-history", StringComparison.OrdinalIgnoreCase)))
         {
-            foreach (string provider in AppConfigStore.KnownProviders)
+            foreach (string provider in AppConfigStore.AllProviders)
             {
                 _expandedHistories.Add(AppConfigStore.DisplayNameFor(provider));
             }

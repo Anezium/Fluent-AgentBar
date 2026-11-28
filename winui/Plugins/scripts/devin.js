@@ -267,12 +267,13 @@ defineProvider({
 
     const displayOrg = organization.replace(/^org\//, "").replace(/^organizations\//, "");
     const result = {
-      identity: { loginMethod: findPlan(data), organization: displayOrg },
+      // An internal org ID ("org-7340f…") means nothing to a person: only a slug is shown.
+      identity: { loginMethod: findPlan(data), organization: isInternalId(displayOrg) ? null : displayOrg },
       dataConfidence: "exact",
     };
     if (daily) result.primary = { title: "Daily", windowMinutes: 1440, ...daily };
     if (weekly) result.secondary = { title: "Weekly", windowMinutes: 10080, ...weekly };
-    if (overage !== null) {
+    if (overage !== null && overage >= 0.005) {
       result.details = [{ title: "Extra usage", rows: [{ label: "Balance", value: ctx.format.usd(overage) }] }];
     }
     return result;

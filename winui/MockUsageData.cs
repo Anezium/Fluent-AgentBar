@@ -107,7 +107,7 @@ public sealed record ProviderUsage(
         // of reading as free.
         if (hasCost && (stats.CostUsd > 0 || stats.UnpricedTokens == 0))
         {
-            return FormatBarCost(stats.CostUsd);
+            return FormatBarCost(stats.CostUsd, stats.CurrencySymbol);
         }
 
         return TokenStats.FormatTokenCount(activity);
@@ -115,21 +115,21 @@ public sealed record ProviderUsage(
 
     // Cheap models (OpenCode Go) spend cents a day, so small amounts keep two
     // decimals instead of collapsing to "$0.0".
-    internal static string FormatBarCost(double cost)
+    internal static string FormatBarCost(double cost, string symbol = "$")
     {
         if (cost < 0.005)
         {
-            return "<$0.01";
+            return "<" + symbol + "0.01";
         }
 
         if (cost < 0.995)
         {
-            return "$" + cost.ToString("0.00", CultureInfo.InvariantCulture);
+            return symbol + cost.ToString("0.00", CultureInfo.InvariantCulture);
         }
 
         return cost < 9.95
-            ? "$" + cost.ToString("0.0", CultureInfo.InvariantCulture)
-            : "$" + Math.Round(cost).ToString(CultureInfo.InvariantCulture);
+            ? symbol + cost.ToString("0.0", CultureInfo.InvariantCulture)
+            : symbol + Math.Round(cost).ToString(CultureInfo.InvariantCulture);
     }
 
     // Slim pill with a vertical fade: full accent at the top, softer at the
@@ -166,7 +166,8 @@ public sealed record ProviderUsage(
                 History.Sum(day => day.Stats.CacheReadTokens),
                 History.Sum(day => day.Stats.CacheCreationTokens),
                 History.Sum(day => day.Stats.CostUsd),
-                History.Sum(day => day.Stats.UnpricedTokens));
+                History.Sum(day => day.Stats.UnpricedTokens),
+                History[0].Stats.CurrencySymbol);
             return $"Last {History.Count} days · {total.ShortSummary}";
         }
     }
@@ -209,11 +210,19 @@ public sealed record QuotaGroupUsage(
     {
         get
         {
-            List<string> parts = Windows
-                .Where(window => window.ResetAt.HasValue)
-                .Select(window => $"{window.Label} {FormatReset(window.ResetAt!.Value)}")
-                .ToList();
-            return parts.Count == 0 ? string.Empty : "Resets · " + string.Join(" · ", parts);
+            List<QuotaWindowUsage> resetting = Windows.Where(window => window.ResetAt.HasValue).ToList();
+            if (resetting.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            // Windows that all reset together (monthly allowances) read once.
+            if (resetting.Count > 1 && resetting.All(window => window.ResetAt == resetting[0].ResetAt))
+            {
+                return "Resets · " + FormatReset(resetting[0].ResetAt!.Value);
+            }
+
+            return "Resets · " + string.Join(" · ", resetting.Select(window => $"{window.Label} {FormatReset(window.ResetAt!.Value)}"));
         }
     }
 
@@ -227,13 +236,34 @@ public sealed record QuotaGroupUsage(
         ? Visibility.Collapsed
         : Visibility.Visible;
 
-    private static string FormatReset(DateTimeOffset resetAt)
+    public IReadOnlyList<QuotaDetailRow> Rows { get; init; } = [];
+
+    public Visibility RowsVisibility => Rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility WindowsVisibility => Windows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+    private static string FormatReset(DateTimeOffset resetAt) => ResetFormat.Format(resetAt);
+}
+
+public sealed record QuotaDetailRow(string Label, string Value);
+
+// "01:00" for a reset later today, otherwise weekday, day and month
+// ("mar 1 déc 01:00") so weekly and monthly resets read unambiguously.
+internal static class ResetFormat
+{
+    internal static string Format(DateTimeOffset resetAt) => Format(resetAt.LocalDateTime, DateTime.Today, CultureInfo.CurrentCulture);
+
+    internal static string Format(DateTime local, DateTime today, CultureInfo culture)
     {
-        DateTime local = resetAt.LocalDateTime;
-        string time = local.ToString("HH:mm", CultureInfo.CurrentCulture);
-        return local.Date == DateTime.Today
-            ? time
-            : $"{local.ToString("ddd", CultureInfo.CurrentCulture).TrimEnd('.')} {time}";
+        string time = local.ToString("HH:mm", culture);
+        if (local.Date == today)
+        {
+            return time;
+        }
+
+        string weekday = local.ToString("ddd", culture).TrimEnd('.');
+        string month = local.ToString("MMM", culture).TrimEnd('.');
+        return $"{weekday} {local.Day} {month} {time}";
     }
 }
 
@@ -257,6 +287,9 @@ public sealed record ProfileUsage(
     public string PrimaryQuotaLabel { get; init; } = "5h";
     public string WeeklyQuotaLabel { get; init; } = "Weekly";
     public IReadOnlyList<QuotaGroupUsage>? QuotaGroups { get; init; }
+    // Provider-reported daily usage (plugin costUsage), merged into the
+    // provider's history chart.
+    public IReadOnlyList<DailyTokenStats>? DailyHistory { get; init; }
     // Provider-specific fix shown instead of the generic unavailable text, e.g. "Run 'agy update'".
     public string StatusHint { get; init; } = string.Empty;
 
@@ -343,14 +376,7 @@ public sealed record ProfileUsage(
 
     public Visibility ResetsVisibility => ResetsText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    private static string FormatReset(DateTimeOffset resetAt)
-    {
-        DateTime local = resetAt.LocalDateTime;
-        string time = local.ToString("HH:mm", CultureInfo.CurrentCulture);
-        return local.Date == DateTime.Today
-            ? time
-            : $"{local.ToString("ddd", CultureInfo.CurrentCulture).TrimEnd('.')} {time}";
-    }
+    private static string FormatReset(DateTimeOffset resetAt) => ResetFormat.Format(resetAt);
 
     // Raw plan identifiers come back as "max", "plus", "max_20x", …
     public string PlanDisplay

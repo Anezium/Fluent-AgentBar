@@ -270,7 +270,8 @@
                                                                             Visibility="{x:Bind NameVisibility}" />
                                                                         <ItemsControl
                                                                             HorizontalContentAlignment="Stretch"
-                                                                            ItemsSource="{x:Bind Windows}">
+                                                                            ItemsSource="{x:Bind Windows}"
+                                                                            Visibility="{x:Bind WindowsVisibility}">
                                                                             <ItemsControl.ItemsPanel>
                                                                                 <ItemsPanelTemplate>
                                                                                     <StackPanel Spacing="6" />
@@ -315,6 +316,34 @@
                                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                             Text="{x:Bind ResetsText}"
                                                                             Visibility="{x:Bind ResetsVisibility}" />
+                                                                        <ItemsControl
+                                                                            HorizontalContentAlignment="Stretch"
+                                                                            ItemsSource="{x:Bind Rows}"
+                                                                            Visibility="{x:Bind RowsVisibility}">
+                                                                            <ItemsControl.ItemsPanel>
+                                                                                <ItemsPanelTemplate>
+                                                                                    <StackPanel Spacing="2" />
+                                                                                </ItemsPanelTemplate>
+                                                                            </ItemsControl.ItemsPanel>
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate x:DataType="local:QuotaDetailRow">
+                                                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                                                        <TextBlock
+                                                                                            VerticalAlignment="Center"
+                                                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                                            Text="{x:Bind Label}"
+                                                                                            TextTrimming="CharacterEllipsis" />
+                                                                                        <TextBlock
+                                                                                            Grid.Column="1"
+                                                                                            VerticalAlignment="Center"
+                                                                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                                            Text="{x:Bind Value}"
+                                                                                            TextAlignment="Right" />
+                                                                                    </Grid>
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
                                                                         <TextBlock
                                                                             HorizontalAlignment="Right"
                                                                             TextAlignment="Right"

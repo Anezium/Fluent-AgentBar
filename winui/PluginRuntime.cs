@@ -1178,6 +1178,29 @@ internal sealed class PluginRuntime : IDisposable
         return label.Length > 0 && label == label.Trim() && Encoding.UTF8.GetByteCount(label) <= 256;
     }
 
+    internal static string CurrencySymbol(string currencyCode)
+    {
+        string code = currencyCode.Trim().ToUpperInvariant();
+        return code switch
+        {
+            "USD" => "$",
+            "EUR" => "€",
+            "GBP" => "£",
+            "JPY" => "¥",
+            "CNY" => "CN¥",
+            "INR" => "₹",
+            "KRW" => "₩",
+            "CAD" => "CA$",
+            "AUD" => "A$",
+            "BRL" => "R$",
+            "HKD" => "HK$",
+            "TWD" => "NT$",
+            "MXN" => "MX$",
+            "NZD" => "NZ$",
+            _ => code + " "
+        };
+    }
+
     // en_US currency formatting as CodexBar's host does it.
     internal static string FormatCurrency(double value, string currencyCode)
     {

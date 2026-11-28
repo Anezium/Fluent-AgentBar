@@ -10,7 +10,8 @@ public sealed record TokenStats(
     long CacheReadTokens,
     long CacheCreationTokens,
     double CostUsd = 0,
-    long UnpricedTokens = 0)
+    long UnpricedTokens = 0,
+    string CurrencySymbol = "$")
 {
     public long TotalInputTokens => InputTokens + CacheReadTokens + CacheCreationTokens;
 
@@ -27,7 +28,7 @@ public sealed record TokenStats(
             }
 
             // Tokens from a model with no known price make the cost a floor.
-            string cost = "$" + CostUsd.ToString("0.00", CultureInfo.InvariantCulture);
+            string cost = CurrencySymbol + CostUsd.ToString("0.00", CultureInfo.InvariantCulture);
             return UnpricedTokens > 0
                 ? $"{summary} \u00B7 \u2265 {cost}"
                 : $"{summary} \u00B7 {cost}";

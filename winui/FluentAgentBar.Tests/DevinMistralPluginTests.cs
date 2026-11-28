@@ -36,7 +36,7 @@ public sealed class DevinMistralPluginTests
         Assert.Equal(DateTimeOffset.Parse("2026-11-29T00:00:00Z"), group.Windows[0].ResetAt);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1764979200), group.Windows[1].ResetAt);
         Assert.Equal("Team Pro", snapshot.Plan);
-        Assert.Contains(snapshot.Groups, detail => detail.Note == "Balance $12.50");
+        Assert.Contains(snapshot.Groups, detail => detail.Rows.Contains(new ProviderDetailRow("Balance", "$12.50")));
     }
 
     [Fact]
@@ -151,7 +151,7 @@ public sealed class DevinMistralPluginTests
             requests.Add(request);
             return request.RequestUri!.AbsolutePath switch
             {
-                "/api/billing/v2/usage" => Json(HttpStatusCode.OK, MistralBilling),
+                "/api/billing/v2/usage" => Json(HttpStatusCode.OK, MistralBilling.Replace("2026-11-02", RecentDay.ToString("yyyy-MM-dd"))),
                 "/subscription" => new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(MistralSubscriptionPage, Encoding.UTF8, "text/html")
@@ -177,13 +177,19 @@ public sealed class DevinMistralPluginTests
         ProviderQuotaGroup bars = snapshot.Groups[0];
         Assert.Equal(["Included API", "Monthly Plan"], bars.Windows.Select(window => window.Label));
         Assert.Equal([60, 90], bars.Windows.Select(window => window.RemainingPercent));
-        string notes = string.Join(" | ", snapshot.Groups.Select(group => group.Note));
+        List<ProviderDetailRow> rows = snapshot.Groups.SelectMany(group => group.Rows).ToList();
         // 1M input * 0.000002 + 100k paid output * 0.000006 = 2.6
-        Assert.Contains("API spend €2.6000", notes, StringComparison.Ordinal);
-        Assert.Contains("Input 1,000,000 tok", notes, StringComparison.Ordinal);
-        Assert.Contains("Output 200,000 tok", notes, StringComparison.Ordinal);
-        Assert.Contains("Included API €4.00 of €10.00", notes, StringComparison.Ordinal);
-        Assert.Contains("Available €17.50", notes, StringComparison.Ordinal);
+        Assert.Contains(new ProviderDetailRow("API spend", "€2.60"), rows);
+        Assert.Contains(new ProviderDetailRow("Input tokens", "1M"), rows);
+        Assert.Contains(new ProviderDetailRow("Output tokens", "200K"), rows);
+        Assert.Contains(new ProviderDetailRow("Included API", "€4.00 / €10.00"), rows);
+        Assert.Contains(new ProviderDetailRow("Credits", "€17.50"), rows);
+
+        // The billing timestamps feed the history chart (in euros).
+        Assert.Equal("€", snapshot.CurrencySymbol);
+        ProviderDailyUsage day = snapshot.Daily.Single(entry => entry.Date == RecentDay);
+        Assert.Equal((1_000_000L, 200_000L), (day.InputTokens, day.OutputTokens));
+        Assert.Equal(2.6, day.Cost, 6);
     }
 
     [Fact]
@@ -272,6 +278,9 @@ public sealed class DevinMistralPluginTests
         Assert.Equal(["/api/org_X/billing/quota/usage", "/api/v2/quota"], paths);
         Assert.Equal(90, snapshot.Groups[0].Windows.Single().RemainingPercent);
     }
+
+    // Two days back keeps the bucket inside the seven-day chart whatever the time zone.
+    private static readonly DateTime RecentDay = DateTime.Today.AddDays(-2);
 
     private static PluginUsageService CreateService(Func<HttpRequestMessage, HttpResponseMessage> respond)
     {

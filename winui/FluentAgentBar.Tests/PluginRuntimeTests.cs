@@ -70,7 +70,7 @@ public sealed class PluginRuntimeTests
         Assert.Equal(["Plan credits", "API key"], group.Windows.Select(window => window.Label));
         Assert.Equal([50, 25], group.Windows.Select(window => window.RemainingPercent));
         Assert.Contains(snapshot.Groups, detail => detail.Name == "Account plan" &&
-            detail.Note!.Contains("Used 500 credits", StringComparison.Ordinal));
+            detail.Rows.Contains(new ProviderDetailRow("Used", "500 credits")));
     }
 
     [Fact]
@@ -223,7 +223,9 @@ public sealed class PluginRuntimeTests
         ProviderQuotaWindow window = snapshot.Groups[0].Windows.Single();
         Assert.Equal(75, window.RemainingPercent);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1767225600), window.ResetAt);
-        Assert.Equal("Status 200 · Money $1,234.50", snapshot.Groups[1].Note);
+        Assert.Equal(
+            [new ProviderDetailRow("Status", "200"), new ProviderDetailRow("Money", "$1,234.50")],
+            snapshot.Groups[1].Rows);
     }
 
     [Theory]
@@ -258,6 +260,65 @@ public sealed class PluginRuntimeTests
             Convert.ToByte(brand[5..7], 16)));
         double lightness = (Math.Max(color.R, Math.Max(color.G, color.B)) + Math.Min(color.R, Math.Min(color.G, color.B))) / 510.0;
         Assert.InRange(lightness, 0.57, 0.73);
+    }
+
+    [Fact]
+    public void CostUsageBecomesASevenDayHistoryEndingAtWindowEnd()
+    {
+        const string json = """
+            {"primary":{"usedPercent":10},
+             "costUsage":{"currency":"EUR","historyDays":2,"windowEnd":"2026-11-20","entries":[
+               {"date":"2026-11-18","inputTokens":100,"outputTokens":10,"requests":0,"cost":1.5},
+               {"date":"2026-11-18","inputTokens":50,"outputTokens":5,"cachedTokens":7,"requests":0,"cost":0.5,"model":"b"},
+               {"date":"2026-11-20","inputTokens":1,"outputTokens":2,"requests":0,"cost":0.25}]}}
+            """;
+
+        ProviderUsageSnapshot snapshot = PluginSnapshotMapper.Map(json, Entry("probe"));
+
+        Assert.Equal("€", snapshot.CurrencySymbol);
+        Assert.Equal(7, snapshot.Daily.Count);
+        Assert.Equal(new DateTime(2026, 11, 14), snapshot.Daily[0].Date);
+        Assert.Equal(new DateTime(2026, 11, 20), snapshot.Daily[^1].Date);
+        ProviderDailyUsage busy = snapshot.Daily.Single(day => day.Date == new DateTime(2026, 11, 18));
+        Assert.Equal((150L, 15L, 7L, 2.0), (busy.InputTokens, busy.OutputTokens, busy.CachedTokens, busy.Cost));
+        Assert.Equal(0, snapshot.Daily.Single(day => day.Date == new DateTime(2026, 11, 19)).Cost);
+    }
+
+    [Fact]
+    public void OpaqueOrganizationIdsAreNotShownAsThePlan()
+    {
+        ProviderUsageSnapshot idOnly = PluginSnapshotMapper.Map(
+            """{"primary":{"usedPercent":1},"identity":{"organization":"org_7340f73a16b4426fa20bd7e3a062a087"}}""",
+            Entry("probe"));
+        ProviderUsageSnapshot slug = PluginSnapshotMapper.Map(
+            """{"primary":{"usedPercent":1},"identity":{"organization":"acme-team"}}""",
+            Entry("probe"));
+
+        Assert.Equal(string.Empty, idOnly.Plan);
+        Assert.Equal("acme-team", slug.Plan);
+    }
+
+    [Theory]
+    [InlineData(2026, 11, 28, 22, 30, "22:30")]
+    [InlineData(2026, 12, 1, 1, 0, "Tue 1 Dec 01:00")]
+    [InlineData(2026, 11, 29, 9, 0, "Sun 29 Nov 09:00")]
+    public void ResetTimesShowDayAndMonthUnlessToday(int year, int month, int day, int hour, int minute, string expected)
+    {
+        string text = ResetFormat.Format(
+            new DateTime(year, month, day, hour, minute, 0),
+            new DateTime(2026, 11, 28),
+            System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+        Assert.Equal(expected, text);
+    }
+
+    [Fact]
+    public void FrenchResetTimesDropAbbreviationDots()
+    {
+        string text = ResetFormat.Format(
+            new DateTime(2026, 12, 1, 1, 0, 0),
+            new DateTime(2026, 11, 28),
+            System.Globalization.CultureInfo.GetCultureInfo("fr-FR"));
+        Assert.Equal("mar 1 déc 01:00", text);
     }
 
     [Fact]

@@ -95,21 +95,23 @@ defineProvider({
       return Number.isFinite(cost) ? cost : 0;
     };
     const int = (value) => (Number.isSafeInteger(value) ? value : 0);
+    // [models, counts toward the month's tokens, counts toward daily tokens]
     const categories = [
-      [billing.completion?.models, true],
-      [billing.chat?.models, true],
-      [billing.vibe_code?.completion?.models, true],
-      [billing.ocr?.models, false],
-      [billing.connectors?.models, false],
-      [billing.audio?.models, false],
-      [billing.libraries_api?.pages?.models, false],
-      [billing.libraries_api?.tokens?.models, false],
-      [billing.fine_tuning?.training, false],
-      [billing.fine_tuning?.storage, false],
+      [billing.completion?.models, true, true],
+      [billing.chat?.models, true, true],
+      [billing.vibe_code?.completion?.models, true, true],
+      [billing.ocr?.models, false, false],
+      [billing.connectors?.models, false, false],
+      [billing.audio?.models, false, false],
+      [billing.libraries_api?.pages?.models, false, false],
+      [billing.libraries_api?.tokens?.models, false, true],
+      [billing.fine_tuning?.training, false, false],
+      [billing.fine_tuning?.storage, false, false],
     ];
     let totalCost = 0;
     const tokens = { input: 0, output: 0, cached: 0 };
-    for (const [models, countsTokens] of categories) {
+    const days = new Map();
+    for (const [models, countsTokens, countsDailyTokens] of categories) {
       if (!models || typeof models !== "object") continue;
       for (const model of Object.values(models)) {
         if (!model || typeof model !== "object") continue;
@@ -121,6 +123,14 @@ defineProvider({
             if (countsTokens) tokens[lane] += consumed;
             const cost = costOf(entry, paid);
             if (Number.isFinite(totalCost + cost)) totalCost += cost;
+            // Daily buckets for the history chart, keyed by the UTC day.
+            const day = typeof entry.timestamp === "string" ? entry.timestamp.trim().slice(0, 10) : "";
+            if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+              const bucket = days.get(day) || { input: 0, output: 0, cached: 0, cost: 0 };
+              if (countsDailyTokens) bucket[lane] += consumed;
+              if (Number.isFinite(bucket.cost + cost)) bucket.cost += cost;
+              days.set(day, bucket);
+            }
           }
         }
       }
@@ -135,7 +145,14 @@ defineProvider({
         : currency === "EUR"
           ? "€"
           : `${currency} `;
-    const spend = `${symbol}${Math.max(0, totalCost).toFixed(4)}`;
+    const spend = `${symbol}${Math.max(0, totalCost).toFixed(2)}`;
+    const compact = (value) => {
+      const abs = Math.abs(value);
+      if (abs >= 1e9) return `${(value / 1e9).toFixed(1).replace(/\.0$/, "")}B`;
+      if (abs >= 1e6) return `${(value / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
+      if (abs >= 1e3) return `${(value / 1e3).toFixed(1).replace(/\.0$/, "")}K`;
+      return String(value);
+    };
 
     // Best effort: included API / Vibe allowances from the subscription page's
     // React Server Components payload.
@@ -232,6 +249,7 @@ defineProvider({
 
     // Best effort: credit balance.
     let credits = null;
+    let creditsAmount = 0;
     try {
       const response = await ctx.http.get("https://admin.mistral.ai/api/billing/credits", {
         timeoutSeconds: 4,
@@ -245,6 +263,7 @@ defineProvider({
         const available = wallet + notes - ongoing;
         if ([wallet, notes, ongoing, available].every(Number.isFinite) && typeof raw.currency === "string") {
           credits = ctx.format.currency(available, raw.currency.trim().toUpperCase());
+          creditsAmount = available;
         }
       }
     } catch (error) {
@@ -254,7 +273,7 @@ defineProvider({
     const amount = (budget) =>
       budget.limit === null
         ? null
-        : `${ctx.format.currency((budget.limit * budget.usedPercent) / 100, budget.currency)} of ${ctx.format.currency(budget.limit, budget.currency)}`;
+        : `${ctx.format.currency((budget.limit * budget.usedPercent) / 100, budget.currency)} / ${ctx.format.currency(budget.limit, budget.currency)}`;
     const result = { dataConfidence: "exact", details: [] };
     if (apiBudget) {
       result.primary = { title: "Included API", usedPercent: Math.min(100, apiBudget.usedPercent), resetsAt: apiBudget.resetsAt };
@@ -269,12 +288,31 @@ defineProvider({
     if (allowanceRows.length) result.details.push({ title: "Allowances", rows: allowanceRows });
     const monthRows = [
       { label: "API spend", value: spend },
-      { label: "Input", value: `${ctx.format.number(tokens.input)} tok` },
-      { label: "Output", value: `${ctx.format.number(tokens.output)} tok` },
+      { label: "Input tokens", value: compact(tokens.input) },
+      { label: "Output tokens", value: compact(tokens.output) },
     ];
-    if (tokens.cached) monthRows.push({ label: "Cached", value: `${ctx.format.number(tokens.cached)} tok` });
+    if (tokens.cached) monthRows.push({ label: "Cached tokens", value: compact(tokens.cached) });
+    // A zero credit balance is the normal state on a subscription: not worth a line.
+    if (credits && Math.abs(creditsAmount) >= 0.005) monthRows.push({ label: "Credits", value: credits });
     result.details.push({ title: "This month", rows: monthRows });
-    if (credits) result.details.push({ title: "Credits", rows: [{ label: "Available", value: credits }] });
+
+    if (days.size > 0) {
+      result.costUsage = {
+        currency,
+        historyDays: days.size,
+        windowEnd: now.toISOString().slice(0, 10),
+        entries: [...days.entries()]
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([date, day]) => ({
+            date,
+            inputTokens: day.input,
+            outputTokens: day.output,
+            cachedTokens: day.cached,
+            requests: 0,
+            cost: Math.max(0, day.cost),
+          })),
+      };
+    }
     return result;
   },
 });

@@ -214,8 +214,6 @@ internal sealed class FilePluginStorage : IPluginStorage
 // note, and detail sections become extra note-only groups.
 internal static class PluginSnapshotMapper
 {
-    private const int MaxDetailRows = 4;
-
     internal static ProviderUsageSnapshot Map(string json, PluginCatalogEntry entry)
     {
         using JsonDocument document = JsonDocument.Parse(json);
@@ -305,12 +303,13 @@ internal static class PluginSnapshotMapper
         {
             foreach (JsonElement section in details.EnumerateArray())
             {
-                if (DetailNote(section) is not string detail)
+                List<ProviderDetailRow> rows = DetailRows(section);
+                if (rows.Count == 0)
                 {
                     continue;
                 }
 
-                groups.Add(new ProviderQuotaGroup(Text(section, "title") ?? string.Empty, []) { Note = detail });
+                groups.Add(new ProviderQuotaGroup(Text(section, "title") ?? string.Empty, []) { Rows = rows });
             }
         }
 
@@ -318,7 +317,10 @@ internal static class PluginSnapshotMapper
         string email = string.Empty;
         if (root.TryGetProperty("identity", out JsonElement identity) && identity.ValueKind == JsonValueKind.Object)
         {
-            plan = Text(identity, "loginMethod") ?? Text(identity, "organization") ?? string.Empty;
+            string? organization = Text(identity, "organization");
+            plan = Text(identity, "loginMethod") ??
+                (organization is not null && !LooksLikeIdentifier(organization) ? organization : null) ??
+                string.Empty;
             email = Text(identity, "email") ?? string.Empty;
         }
 
@@ -327,7 +329,96 @@ internal static class PluginSnapshotMapper
             groups.Add(new ProviderQuotaGroup(string.Empty, []) { Note = "No usage reported yet." });
         }
 
-        return new ProviderUsageSnapshot(plan, email, groups);
+        (IReadOnlyList<ProviderDailyUsage> daily, string currencySymbol) = DailyUsage(root);
+        return new ProviderUsageSnapshot(plan, email, groups) { Daily = daily, CurrencySymbol = currencySymbol };
+    }
+
+    // Opaque account/organization IDs ("org_7340f73a…", hex) are not a plan.
+    private static bool LooksLikeIdentifier(string value)
+    {
+        return System.Text.RegularExpressions.Regex.IsMatch(value, "^(org[-_])?[0-9A-Za-z]{16,}$") &&
+            value.Any(char.IsDigit);
+    }
+
+    private static List<ProviderDetailRow> DetailRows(JsonElement section)
+    {
+        List<ProviderDetailRow> rows = [];
+        if (section.ValueKind != JsonValueKind.Object ||
+            !section.TryGetProperty("rows", out JsonElement items) ||
+            items.ValueKind != JsonValueKind.Array)
+        {
+            return rows;
+        }
+
+        foreach (JsonElement row in items.EnumerateArray())
+        {
+            if (Text(row, "label") is string label && Text(row, "value") is string value)
+            {
+                string? secondary = Text(row, "secondaryValue");
+                rows.Add(new ProviderDetailRow(label, secondary is null ? value : $"{value} ({secondary})"));
+            }
+
+            if (rows.Count == 8)
+            {
+                break;
+            }
+        }
+
+        return rows;
+    }
+
+    // CodexBar's costUsage (exact provider-reported daily spend) summed per
+    // day; the chart shows the last seven days ending at windowEnd/today.
+    private static (IReadOnlyList<ProviderDailyUsage> Daily, string Symbol) DailyUsage(JsonElement root)
+    {
+        if (!root.TryGetProperty("costUsage", out JsonElement usage) ||
+            usage.ValueKind != JsonValueKind.Object ||
+            !usage.TryGetProperty("entries", out JsonElement entries) ||
+            entries.ValueKind != JsonValueKind.Array)
+        {
+            return ([], "$");
+        }
+
+        Dictionary<DateTime, (long Input, long Output, long Cached, double Cost)> days = [];
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            if (Text(entry, "date") is not string dateText ||
+                !DateTime.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date))
+            {
+                continue;
+            }
+
+            long input = (long)(Number(entry, "inputTokens") ?? 0);
+            long output = (long)(Number(entry, "outputTokens") ?? 0);
+            long cached = (long)(Number(entry, "cachedTokens") ?? 0);
+            double cost = Number(entry, "cost") ?? 0;
+            days.TryGetValue(date, out var day);
+            days[date] = (day.Input + input, day.Output + output, day.Cached + cached, day.Cost + cost);
+        }
+
+        if (days.Count == 0)
+        {
+            return ([], "$");
+        }
+
+        DateTime end = Text(usage, "windowEnd") is string endText &&
+            DateTime.TryParseExact(endText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime parsedEnd)
+                ? parsedEnd
+                : DateTime.Today;
+        if (end > DateTime.Today)
+        {
+            end = DateTime.Today;
+        }
+
+        List<ProviderDailyUsage> daily = [];
+        for (int offset = 6; offset >= 0; offset--)
+        {
+            DateTime date = end.AddDays(-offset);
+            days.TryGetValue(date, out var day);
+            daily.Add(new ProviderDailyUsage(date, day.Input, day.Output, day.Cached, day.Cost));
+        }
+
+        return (daily, PluginRuntime.CurrencySymbol(Text(usage, "currency") ?? "USD"));
     }
 
     private static void AddWindow(List<ProviderQuotaWindow> windows, JsonElement root, string name, string fallbackLabel)
@@ -377,36 +468,6 @@ internal static class PluginSnapshotMapper
             ? $"{spent} of {PluginRuntime.FormatCurrency(limit, currency)}"
             : $"{spent} spent";
         return period is null ? text : $"{text} · {period}";
-    }
-
-    private static string? DetailNote(JsonElement section)
-    {
-        if (section.ValueKind != JsonValueKind.Object ||
-            !section.TryGetProperty("rows", out JsonElement rows) ||
-            rows.ValueKind != JsonValueKind.Array)
-        {
-            return null;
-        }
-
-        List<string> parts = [];
-        foreach (JsonElement row in rows.EnumerateArray())
-        {
-            string? label = Text(row, "label");
-            string? value = Text(row, "value");
-            if (label is null || value is null)
-            {
-                continue;
-            }
-
-            string? secondary = Text(row, "secondaryValue");
-            parts.Add(secondary is null ? $"{label} {value}" : $"{label} {value} ({secondary})");
-            if (parts.Count == MaxDetailRows)
-            {
-                break;
-            }
-        }
-
-        return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
 
     private static string? Text(JsonElement element, string name)
