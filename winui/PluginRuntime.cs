@@ -99,7 +99,8 @@ internal sealed class PluginRuntime : IDisposable
         {
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.All,
-            AllowAutoRedirect = true
+            // Redirects are followed by the host, and only within declared origins.
+            AllowAutoRedirect = false
         })
         {
             Timeout = Timeout.InfiniteTimeSpan
@@ -859,7 +860,34 @@ internal sealed class PluginRuntime : IDisposable
             return TimeSpan.FromSeconds(2);
         }
 
+        // Follows up to five redirects whose target is a declared origin; any
+        // other redirect is handed to the plugin as the 3xx response, so a
+        // session cookie never travels to an undeclared host.
         private async Task<HostResponse> SendAsync(string url, JsonElement options, string method, TimeSpan? timeoutCap)
+        {
+            HostResponse response = await SendOnceAsync(url, options, method, timeoutCap);
+            for (int redirects = 0; redirects < 5; redirects++)
+            {
+                if (response.Status is not (301 or 302 or 303 or 307 or 308) ||
+                    !response.Headers.TryGetValue("location", out string? location) ||
+                    !Uri.TryCreate(new Uri(response.Url), location, out Uri? target) ||
+                    !IsAllowedOrigin(target))
+                {
+                    return response;
+                }
+
+                if (response.Status is (301 or 302 or 303) && method == "POST")
+                {
+                    method = "GET";
+                }
+
+                response = await SendOnceAsync(target.ToString(), options, method, timeoutCap);
+            }
+
+            return response;
+        }
+
+        private async Task<HostResponse> SendOnceAsync(string url, JsonElement options, string method, TimeSpan? timeoutCap)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
             {

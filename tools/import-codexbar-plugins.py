@@ -30,6 +30,16 @@ NATIVE_IDS = {"codex", "claude", "gemini", "cursor", "grok", "opencodego"}
 
 # Settings CodexBar's Swift descriptors fill before the script runs
 # (scriptSettings / *SettingsReader defaults). A value the user enters wins.
+# Fluent AgentBar's own ports of CodexBar's Swift-native providers, written in
+# the same plugin format (tools/plugins/*.js), with the descriptor metadata the
+# Swift side would carry.
+LOCAL_PLUGINS = {
+    "devin": {"name": "Devin", "sessionLabel": "Daily", "weeklyLabel": "Weekly",
+              "dashboardUrl": "https://app.devin.ai", "color": "#317CFF"},
+    "mistral": {"name": "Mistral", "sessionLabel": "Included API", "weeklyLabel": "Monthly Plan",
+                "dashboardUrl": "https://admin.mistral.ai/organization/usage", "color": "#FF5229"},
+}
+
 SETTING_DEFAULTS = {
     "elevenlabs": {"BASE_URL": "https://api.elevenlabs.io/v1/user/subscription"},
     "chutes": {"BASE_URL": "https://api.chutes.ai"},
@@ -96,7 +106,7 @@ def icon_path(svg_path: Path) -> dict | None:
             return None
         view_box = f"0 0 {width} {height}"
     datas: list[str] = []
-    evenodd = False
+    evenodd = root.get("fill-rule") == "evenodd"
     for element in root.iter():
         tag = element.tag.replace(ns, "")
         if tag in {"svg", "title", "desc", "defs", "g"}:
@@ -168,6 +178,32 @@ def main() -> int:
                 "balanceOnly": spec.get("balanceOnly", False),
                 "usesCookies": "browser-cookies" in source,
                 "settingDefaults": SETTING_DEFAULTS.get(ident),
+                "icon": icon_path(icons_src / f"ProviderIcon-{ident}.svg"),
+            }
+        )
+
+    local_dir = Path(__file__).resolve().parent / "plugins"
+    for js in sorted(local_dir.glob("*.js")):
+        source = js.read_text(encoding="utf-8")
+        ident = plugin_id(source)
+        meta = LOCAL_PLUGINS.get(ident or "")
+        if not ident or meta is None:
+            raise SystemExit(f"{js.name}: no LOCAL_PLUGINS entry for id {ident!r}")
+        shutil.copyfile(js, out / "scripts" / js.name)
+        catalog = [entry for entry in catalog if entry["id"] != ident]
+        catalog.append(
+            {
+                "id": ident,
+                "script": js.name,
+                "name": meta["name"],
+                "sessionLabel": meta.get("sessionLabel"),
+                "weeklyLabel": meta.get("weeklyLabel"),
+                "opusLabel": None,
+                "dashboardUrl": meta.get("dashboardUrl"),
+                "color": meta.get("color"),
+                "balanceOnly": False,
+                "usesCookies": "browser-cookies" in source,
+                "settingDefaults": None,
                 "icon": icon_path(icons_src / f"ProviderIcon-{ident}.svg"),
             }
         )

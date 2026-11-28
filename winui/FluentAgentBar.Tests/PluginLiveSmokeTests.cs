@@ -26,14 +26,19 @@ public sealed class PluginLiveSmokeTests(ITestOutputHelper output)
                 .ToDictionary(setting => setting.Key, _ => "dummy-key-1234567890");
             if (entry.UsesCookies)
             {
-                secrets[PluginUsageService.CookieHeaderKey] = "session=dummy-cookie-1234567890";
+                secrets[PluginUsageService.CookieHeaderKey] =
+                    "session=dummy-cookie-1234567890; ory_session_dummy=dummy-1234567890; csrftoken=dummy-csrf";
             }
+
+            Dictionary<string, string> settings = id == "devin"
+                ? new() { ["DEVIN_ORGANIZATION"] = "org_dummy1234567890" }
+                : [];
             DateTime start = DateTime.UtcNow;
             string outcome;
             try
             {
                 ProviderUsageSnapshot snapshot = await service.FetchWithInputsAsync(
-                    entry, new Dictionary<string, string>(), secrets, null, CancellationToken.None);
+                    entry, settings, secrets, null, CancellationToken.None);
                 outcome = "OK " + string.Join(" | ", snapshot.Groups.Select(group => group.Note));
             }
             catch (Exception ex)

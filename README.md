@@ -1,6 +1,6 @@
 # Fluent AgentBar
 
-WinUI 3 Windows taskbar presence inspired by CodexBar, covering Codex, Claude, Gemini CLI, Cursor, Grok and OpenCode Go.
+WinUI 3 Windows taskbar presence inspired by CodexBar, covering Codex, Claude, Gemini CLI, Cursor, Grok and OpenCode Go natively, plus 81 more providers through CodexBar's provider plugins.
 
 Active app: `winui\FluentAgentBar.csproj`. Active verification: `.\scripts\verify-winui.ps1`.
 The legacy C++ implementation in `src/` and `build.ps1` is kept only as a historical reference and should not be used for new WinUI validation.
@@ -83,6 +83,28 @@ allowances per model (on the Go plan $100 for DeepSeek V4.1 Flash, $60 for most
 models, $15 for premium ones; a week is half of it), and the API only returns
 percentages. AgentBar converts them with the allowance implied by the model mix
 in the last 30 days of local opencode history, or $60 when there is none.
+
+### CodexBar plugin providers
+
+The other providers (OpenRouter, xAI, DeepInfra, ElevenLabs, Perplexity, Notion,
+T3 Chat, Zed, Devin, Mistral and ~70 more) run CodexBar's own provider plugins
+(MIT, `winui/Plugins/`) on an embedded JavaScript engine (Jint). Pick one under
+**More providers** when adding a profile, then fill **Setup** with the fields the
+plugin asks for. Keys and cookies stay in Windows Credential Manager; requests
+only go to the origins each plugin declares.
+
+- Web-session providers take a pasted **Cookie header** (or a copied cURL
+  request) from the browser's developer tools: browser cookie import is not
+  available on Windows.
+- **Devin** takes the `Authorization` and `x-cog-org-id` headers of a successful
+  `billing/quota/usage` request on app.devin.ai (Usage & Limits page).
+- **Mistral** takes the admin.mistral.ai Cookie header (`ory_session_*`, plus
+  `csrftoken` for the Vibe fallback) and shows included API and Monthly Plan
+  allowances, this month's API spend and tokens, and credits.
+
+Devin and Mistral are native Swift providers in CodexBar; `tools/plugins/`
+holds their ports to the plugin format. `python tools/import-codexbar-plugins.py
+<CodexBar checkout>` refreshes the bundled plugins and `winui/Plugins/catalog.json`.
 
 ## Screenshots
 
