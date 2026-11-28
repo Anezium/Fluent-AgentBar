@@ -35,6 +35,39 @@ internal static class AppConfigStore
 
     internal static event EventHandler? Changed;
 
+    private static FileSystemWatcher? _externalWatcher;
+    private static Timer? _externalDebounce;
+
+    // Raises Changed when config.json is rewritten by another process (the
+    // browser-bridge native host, or a second app session), so the running app
+    // refreshes without a restart. Safe to call more than once.
+    internal static void StartExternalChangeWatch()
+    {
+        if (_externalWatcher is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(ConfigDirectory);
+            _externalDebounce = new Timer(_ => Changed?.Invoke(null, EventArgs.Empty), null, Timeout.Infinite, Timeout.Infinite);
+            _externalWatcher = new FileSystemWatcher(ConfigDirectory, "config.json")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+                EnableRaisingEvents = true
+            };
+            FileSystemEventHandler onChange = (_, _) => _externalDebounce?.Change(400, Timeout.Infinite);
+            _externalWatcher.Changed += onChange;
+            _externalWatcher.Created += onChange;
+            _externalWatcher.Renamed += (_, _) => _externalDebounce?.Change(400, Timeout.Infinite);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Config watch unavailable: {ex.Message}");
+        }
+    }
+
     internal static string ConfigDirectory => DefaultPaths.ConfigDirectory;
 
     internal static string ConfigPath => Path.Combine(ConfigDirectory, "config.json");

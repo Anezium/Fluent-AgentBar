@@ -17,3 +17,6 @@ winui/**/obj/
 tools/**/bin/
 tools/**/obj/
 .codex-build/
+
+# Browser-extension ID signing key (public key is baked into the manifest)
+tools/ext_signing_key.pem

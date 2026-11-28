@@ -10,6 +10,13 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // A browser launched us as its native-messaging host: handle the
+        // cookie bridge over stdio and exit without starting any UI.
+        if (BrowserBridge.TryRunNativeHost(args))
+        {
+            return;
+        }
+
         if (InteractiveDesktopTestHook.IsEnabled)
         {
             InteractiveDesktopTestHook.AttachProcessToInteractiveWindowStation();

@@ -10,6 +10,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "apps.abacus.ai"
+  ],
   "settingDefaults": null,
   "icon": null
  },
@@ -24,6 +27,7 @@
   "color": "#1B1B1B",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 1000 1000",
@@ -41,6 +45,7 @@
   "color": "#6366F1",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -58,6 +63,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -75,6 +81,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -89,6 +96,7 @@
   "color": "#5975F5",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 27 26",
@@ -106,6 +114,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -120,6 +129,7 @@
   "color": "#228BE6",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -137,6 +147,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": {
    "BASE_URL": "https://api.chutes.ai"
   },
@@ -156,6 +167,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "platform.claude.com"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 100 100",
@@ -173,6 +187,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": {
    "CLAWROUTER_BASE_URL": "https://clawrouter.openclaw.ai"
   },
@@ -189,6 +204,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 466.73 487.04",
@@ -206,6 +222,7 @@
   "color": "#29ABE2",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -223,6 +240,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": {
    "DEEPGRAM_API_URL": "https://api.deepgram.com/v1"
   },
@@ -242,6 +260,7 @@
   "color": "#2A3275",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 28 32",
@@ -259,6 +278,7 @@
   "color": "#2563EB",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -276,6 +296,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": {
    "BASE_URL": "https://api.elevenlabs.io/v1/user/subscription"
   },
@@ -295,6 +316,7 @@
   "color": "#0143D9",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 106.417 129",
@@ -312,6 +334,7 @@
   "color": "#7C3AED",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "-3.62 -2.88 54 54",
@@ -329,6 +352,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -343,6 +367,7 @@
   "color": "#111111",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "-18 -18 100 100",
@@ -360,6 +385,7 @@
   "color": "#7857FC",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 51 51",
@@ -377,6 +403,7 @@
   "color": "#179287",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 32 32",
@@ -394,6 +421,10 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "me.developers.google.com",
+   "google.com"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0.25 -0.25 24 24",
@@ -411,6 +442,11 @@
   "color": "#4934E1",
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "helmcode.com",
+   "cloud-api.helmcode.com",
+   "nan.builders"
+  ],
   "settingDefaults": null,
   "icon": null
  },
@@ -425,6 +461,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "huggingface.co"
+  ],
   "settingDefaults": null,
   "icon": null
  },
@@ -439,6 +478,9 @@
   "color": "#FF60FF",
   "balanceOnly": true,
   "usesCookies": true,
+  "cookieDomains": [
+   "hyper.charm.land"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -456,6 +498,10 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "langdock.com",
+   "app.langdock.com"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "112.9 211.2 30 30",
@@ -473,6 +519,7 @@
   "color": "#202020",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -487,6 +534,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -501,6 +549,9 @@
   "color": null,
   "balanceOnly": true,
   "usesCookies": true,
+  "cookieDomains": [
+   "console.lithosai.cloud"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -518,6 +569,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -535,6 +587,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 32 32",
@@ -552,6 +605,10 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "longcat.chat",
+   "www.longcat.chat"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -569,6 +626,9 @@
   "color": "#34322D",
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "manus.im"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 60 60",
@@ -586,6 +646,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -600,6 +661,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": {
    "BASE_URL": "https://api.moonshot.ai"
   },
@@ -616,6 +678,7 @@
   "color": "#702CF6",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "-11.8 -11.8 55.6 55.6",
@@ -633,6 +696,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "dev.meta.ai"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -650,6 +716,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "muse.ai"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "-2.00 -2.04 104.08 104.08",
@@ -667,6 +736,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": {
    "BASE_URL": "https://api.neuralwatt.com"
   },
@@ -686,6 +756,13 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "app.notion.com",
+   "www.notion.com",
+   "notion.com",
+   "www.notion.so",
+   "notion.so"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -703,6 +780,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": {
    "PORTAL_URL": "https://portal.nousresearch.com"
   },
@@ -719,6 +797,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 240 240",
@@ -736,6 +815,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -750,6 +830,9 @@
   "color": "#202020",
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "amr-api.open-design.ai"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "100 100 385 385",
@@ -767,6 +850,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -781,6 +865,9 @@
   "color": "#1D1C1A",
   "balanceOnly": true,
   "usesCookies": true,
+  "cookieDomains": [
+   "platform.parallel.ai"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "-10 -10.5 291 291",
@@ -798,6 +885,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "www.perplexity.ai"
+  ],
   "settingDefaults": null,
   "icon": null
  },
@@ -812,6 +902,7 @@
   "color": "#5D5CDE",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -829,6 +920,10 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "qoder.com",
+   "qoder.com.cn"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -846,6 +941,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "home.qwencloud.com"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 200 200",
@@ -863,6 +961,10 @@
   "color": "#FF6363",
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "raycast.com",
+   "www.raycast.com"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -880,6 +982,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "replicate.com"
+  ],
   "settingDefaults": null,
   "icon": null
  },
@@ -894,6 +999,7 @@
   "color": "#2C4681",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 167 149",
@@ -911,6 +1017,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -925,6 +1032,7 @@
   "color": "#6E29F5",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": {
    "SILICONFLOW_BASE_URL": "https://api.siliconflow.com"
   },
@@ -944,6 +1052,7 @@
   "color": "#B0B820",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "64 144 384 272",
@@ -961,6 +1070,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "-4 -3 23 23",
@@ -978,6 +1088,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 64 64",
@@ -995,6 +1106,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -1009,6 +1121,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "t3.chat"
+  ],
   "settingDefaults": null,
   "icon": null
  },
@@ -1023,6 +1138,7 @@
   "color": "#78B0A1",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 55 55",
@@ -1040,6 +1156,9 @@
   "color": "#F97316",
   "balanceOnly": true,
   "usesCookies": true,
+  "cookieDomains": [
+   "tinyapi.rest"
+  ],
   "settingDefaults": null,
   "icon": null
  },
@@ -1054,6 +1173,10 @@
   "color": "#4D7CFE",
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "trae.cn",
+   "api.trae.cn"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -1071,6 +1194,7 @@
   "color": "#F8CF00",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "11.5 0 100 100",
@@ -1088,6 +1212,7 @@
   "color": "#A9CDB9",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": null
  },
@@ -1102,6 +1227,10 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "console.typesafe.ai",
+   "typesafe.ai"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "24.68 24.68 350.65 350.65",
@@ -1119,6 +1248,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 180 180",
@@ -1136,6 +1266,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "4 4 24 24",
@@ -1153,6 +1284,7 @@
   "color": "#FFFFFF",
   "balanceOnly": true,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -1170,6 +1302,10 @@
   "color": "#0DC8A6",
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "workbuddy.cn",
+   "www.workbuddy.cn"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -1187,6 +1323,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -1204,6 +1341,10 @@
   "color": null,
   "balanceOnly": true,
   "usesCookies": true,
+  "cookieDomains": [
+   "x.com",
+   "console.x.com"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -1221,6 +1362,7 @@
   "color": "#52C99B",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -1238,6 +1380,7 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 100 100",
@@ -1255,6 +1398,9 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "zed.dev"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",
@@ -1272,6 +1418,7 @@
   "color": "#6C5CE7",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 160 160",
@@ -1289,6 +1436,11 @@
   "color": null,
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "zoom.us",
+   "ai.zoom.us",
+   "zoommate.zoom.us"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 16 16",
@@ -1306,6 +1458,7 @@
   "color": "#317CFF",
   "balanceOnly": false,
   "usesCookies": false,
+  "cookieDomains": [],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 128 128",
@@ -1323,6 +1476,9 @@
   "color": "#FF5229",
   "balanceOnly": false,
   "usesCookies": true,
+  "cookieDomains": [
+   "admin.mistral.ai"
+  ],
   "settingDefaults": null,
   "icon": {
    "viewBox": "0 0 24 24",

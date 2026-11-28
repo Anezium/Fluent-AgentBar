@@ -25,6 +25,8 @@
     <!-- CodexBar provider plugins (MIT), imported by tools/import-codexbar-plugins.py. -->
     <EmbeddedResource Include="Plugins\**\*.js;Plugins\catalog.json" LogicalName="Plugins/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="Plugins\CODEXBAR-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Ship the browser cookie-bridge extension so Settings can point at it. -->
+    <Content Include="..\browser-extension\**\*.*" Link="browser-extension\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

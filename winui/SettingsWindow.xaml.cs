@@ -841,6 +841,30 @@ public sealed partial class SettingsWindow : Window
         return true;
     }
 
+    private async void OnConnectBrowserClick(object sender, RoutedEventArgs e)
+    {
+        string extensionPath = Path.Combine(AppContext.BaseDirectory, "browser-extension");
+        try
+        {
+            BrowserBridge.InstallHost();
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Could not connect the browser", ex.Message);
+            return;
+        }
+
+        bool hasExtension = Directory.Exists(extensionPath);
+        string steps = hasExtension
+            ? "1. Open your browser's Extensions page (e.g. chrome://extensions).\n" +
+              "2. Turn on Developer mode.\n" +
+              $"3. Load unpacked and pick:\n{extensionPath}\n\n" +
+              "Then open the Fluent AgentBar extension, sign in to a provider's site, and click Send."
+            : "The host is registered, but the extension folder was not found next to the app. " +
+              "Load the browser-extension folder from the source tree as an unpacked extension.";
+        await ShowMessageAsync("Browser cookie bridge ready", steps);
+    }
+
     private async Task ShowMessageAsync(string title, string message)
     {
         ContentDialog dialog = new()

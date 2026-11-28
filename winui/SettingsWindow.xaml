@@ -81,6 +81,17 @@
                             <ComboBoxItem Content="Solid" />
                         </ComboBox>
                     </toolkit:SettingsCard>
+
+                    <toolkit:SettingsCard
+                        x:Name="BrowserBridgeCard"
+                        Header="Browser cookie bridge"
+                        Description="Let a browser extension send cookies for web-session providers">
+                        <Button
+                            x:Name="BrowserBridgeButton"
+                            MinWidth="96"
+                            Content="Connect"
+                            Click="OnConnectBrowserClick" />
+                    </toolkit:SettingsCard>
                 </StackPanel>
 
                 <StackPanel Spacing="8">

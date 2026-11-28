@@ -85,6 +85,13 @@ def plugin_id(source: str) -> str | None:
     return match.group(1) if match else None
 
 
+def cookie_domains(source: str) -> list[str]:
+    match = re.search(r"cookieDomains:\s*\[([^\]]*)\]", source)
+    if not match:
+        return []
+    return re.findall(r"[\"']([^\"']+)[\"']", match.group(1))
+
+
 def plugin_name(source: str) -> str | None:
     match = re.search(r"defineProvider\(\{\s*id:\s*\"[^\"]+\",\s*name:\s*\"([^\"]+)\"", source)
     return match.group(1) if match else None
@@ -177,6 +184,7 @@ def main() -> int:
                 "color": spec.get("color"),
                 "balanceOnly": spec.get("balanceOnly", False),
                 "usesCookies": "browser-cookies" in source,
+                "cookieDomains": cookie_domains(source),
                 "settingDefaults": SETTING_DEFAULTS.get(ident),
                 "icon": icon_path(icons_src / f"ProviderIcon-{ident}.svg"),
             }
@@ -203,6 +211,7 @@ def main() -> int:
                 "color": meta.get("color"),
                 "balanceOnly": False,
                 "usesCookies": "browser-cookies" in source,
+                "cookieDomains": cookie_domains(source),
                 "settingDefaults": None,
                 "icon": icon_path(icons_src / f"ProviderIcon-{ident}.svg"),
             }
