@@ -53,7 +53,16 @@ internal sealed class PluginUsageService : IDisposable
             .Where(pair => pair.Key != CookieHeaderKey)
             .ToDictionary(pair => pair.Key, pair => pair.Value);
         secrets.TryGetValue(CookieHeaderKey, out string? cookieHeader);
-        PluginInputs inputs = new(settings, pluginSecrets, cookieHeader, storage);
+        Dictionary<string, string> effectiveSettings = new(entry.SettingDefaults ?? new Dictionary<string, string>(), StringComparer.Ordinal);
+        foreach ((string key, string value) in settings)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                effectiveSettings[key] = value;
+            }
+        }
+
+        PluginInputs inputs = new(effectiveSettings, pluginSecrets, cookieHeader, storage);
 
         string json;
         try

@@ -20,7 +20,9 @@ internal sealed record PluginCatalogEntry(
     string? Color,
     bool BalanceOnly,
     bool UsesCookies,
-    PluginIcon? Icon);
+    PluginIcon? Icon,
+    // Values CodexBar's Swift side fills before the script runs (default endpoints).
+    IReadOnlyDictionary<string, string>? SettingDefaults = null);
 
 internal static class PluginCatalog
 {

@@ -672,7 +672,8 @@ public sealed partial class SettingsWindow : Window
             fields.Add((PluginUsageService.CookieHeaderKey, true, () => cookieBox.Password));
         }
 
-        foreach (PluginSettingDefinition setting in definition.Settings)
+        foreach (PluginSettingDefinition setting in definition.Settings
+                     .Where(setting => !PluginDefinition.HostFilledSettings.Contains(setting.Key)))
         {
             if (setting.Secure)
             {
@@ -689,7 +690,9 @@ public sealed partial class SettingsWindow : Window
                 TextBox box = new()
                 {
                     Header = setting.Title,
-                    PlaceholderText = setting.Subtitle ?? "Optional",
+                    PlaceholderText = entry.SettingDefaults?.TryGetValue(setting.Key, out string? fallback) == true
+                        ? fallback
+                        : setting.Subtitle ?? "Optional",
                     Text = savedSettings.TryGetValue(setting.Key, out string? value) ? value : string.Empty
                 };
                 content.Children.Add(box);

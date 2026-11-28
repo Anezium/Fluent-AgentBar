@@ -34,6 +34,16 @@ internal sealed record PluginDefinition(
     IReadOnlyList<string> CookieDomains)
 {
     public bool UsesCookies => Capabilities.Contains("browser-cookies");
+
+    // CodexBar's Swift descriptors fill base-URL settings with the provider's
+    // default endpoint before the script runs; here the script's own https
+    // literals stand in for those defaults while the setting is left empty.
+    public IReadOnlyList<string> DefaultOrigins { get; init; } = [];
+
+    // Settings CodexBar's host fills itself (localised messages, app version);
+    // they are not shown to the user.
+    internal static readonly IReadOnlySet<string> HostFilledSettings =
+        new HashSet<string>(StringComparer.Ordinal) { "MESSAGES", "CLIENT_VERSION" };
 }
 
 // What one profile hands a plugin: plain settings, secrets (API keys, manual
@@ -122,7 +132,7 @@ internal sealed class PluginRuntime : IDisposable
     {
         Engine engine = CreateEngine(CancellationToken.None);
         ObjectInstance definition = Define(engine, script);
-        return ParseDefinition(new Jint.Native.Json.JsonSerializer(engine).Serialize(definition).ToString());
+        return ParseDefinition(new Jint.Native.Json.JsonSerializer(engine).Serialize(definition).ToString(), script);
     }
 
     // Runs fetchUsage and returns its result as JSON (Dates become ISO strings).
@@ -134,7 +144,9 @@ internal sealed class PluginRuntime : IDisposable
 
         Engine engine = CreateEngine(token);
         ObjectInstance definitionObject = Define(engine, script);
-        PluginDefinition definition = ParseDefinition(new Jint.Native.Json.JsonSerializer(engine).Serialize(definitionObject).ToString());
+        PluginDefinition definition = ParseDefinition(
+            new Jint.Native.Json.JsonSerializer(engine).Serialize(definitionObject).ToString(),
+            script);
         // The host owns the auth header, so a missing key is known before
         // the script runs (CodexBar reports it as a missing credential).
         if (definition.Auth is { } auth &&
@@ -183,7 +195,7 @@ internal sealed class PluginRuntime : IDisposable
         return captured ?? throw new PluginFailureException("script", "The plugin did not call defineProvider.");
     }
 
-    internal static PluginDefinition ParseDefinition(string json)
+    internal static PluginDefinition ParseDefinition(string json, string? script = null)
     {
         using JsonDocument document = JsonDocument.Parse(json);
         JsonElement root = document.RootElement;
@@ -247,7 +259,18 @@ internal sealed class PluginRuntime : IDisposable
             auth,
             settings,
             Strings(root, "capabilities"),
-            Strings(root, "cookieDomains"));
+            Strings(root, "cookieDomains"))
+        {
+            DefaultOrigins = script is null ? [] : ScriptOrigins(script)
+        };
+    }
+
+    private static IReadOnlyList<string> ScriptOrigins(string script)
+    {
+        return System.Text.RegularExpressions.Regex.Matches(script, "[\"'`](https://[A-Za-z0-9.-]+(?::\\d+)?)[/\"'`]")
+            .Select(match => match.Groups[1].Value.ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 
     private static string? String(JsonElement element, string name)
@@ -1014,6 +1037,16 @@ internal sealed class PluginRuntime : IDisposable
 
         private bool IsAllowedOrigin(Uri uri)
         {
+            bool settingEndpointUnset = _definition.Endpoints.Any(endpoint =>
+                endpoint.Setting is string key &&
+                !(_inputs.Settings.TryGetValue(key, out string? value) && !string.IsNullOrWhiteSpace(value)));
+            if (settingEndpointUnset &&
+                uri.Scheme == Uri.UriSchemeHttps &&
+                _definition.DefaultOrigins.Contains(uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant()))
+            {
+                return true;
+            }
+
             foreach (PluginEndpoint endpoint in _definition.Endpoints)
             {
                 string? baseUrl = endpoint.Url;

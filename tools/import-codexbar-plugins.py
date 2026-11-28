@@ -28,6 +28,19 @@ PRELUDE = "provider-plugin-prelude.js"
 # variants stay out so a provider never appears twice.
 NATIVE_IDS = {"codex", "claude", "gemini", "cursor", "grok", "opencodego"}
 
+# Settings CodexBar's Swift descriptors fill before the script runs
+# (scriptSettings / *SettingsReader defaults). A value the user enters wins.
+SETTING_DEFAULTS = {
+    "elevenlabs": {"BASE_URL": "https://api.elevenlabs.io/v1/user/subscription"},
+    "chutes": {"BASE_URL": "https://api.chutes.ai"},
+    "deepgram": {"DEEPGRAM_API_URL": "https://api.deepgram.com/v1"},
+    "clawrouter": {"CLAWROUTER_BASE_URL": "https://clawrouter.openclaw.ai"},
+    "neuralwatt": {"BASE_URL": "https://api.neuralwatt.com"},
+    "moonshot": {"BASE_URL": "https://api.moonshot.ai"},
+    "siliconflow": {"SILICONFLOW_BASE_URL": "https://api.siliconflow.com"},
+    "nous": {"PORTAL_URL": "https://portal.nousresearch.com"},
+}
+
 
 def swift_specs(core: Path) -> dict[str, dict]:
     specs: dict[str, dict] = {}
@@ -154,6 +167,7 @@ def main() -> int:
                 "color": spec.get("color"),
                 "balanceOnly": spec.get("balanceOnly", False),
                 "usesCookies": "browser-cookies" in source,
+                "settingDefaults": SETTING_DEFAULTS.get(ident),
                 "icon": icon_path(icons_src / f"ProviderIcon-{ident}.svg"),
             }
         )
