@@ -61,9 +61,9 @@ public sealed class UsageService : IDisposable
         RestartLoop(fetchImmediately: true);
     }
 
-    public Task<IReadOnlyList<ProviderUsage>> FetchAsync()
+    public Task<IReadOnlyList<ProviderUsage>> FetchAsync(bool retryAntigravityLogin = false)
     {
-        return FetchAndPublishAsync(CancellationToken.None);
+        return FetchAndPublishAsync(CancellationToken.None, retryAntigravityLogin);
     }
 
     private void OnConfigChanged(object? sender, EventArgs e)
@@ -118,7 +118,8 @@ public sealed class UsageService : IDisposable
         }
     }
 
-    private async Task<IReadOnlyList<ProviderUsage>> FetchAndPublishAsync(CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ProviderUsage>> FetchAndPublishAsync(
+        CancellationToken cancellationToken, bool retryAntigravityLogin = false)
     {
         await _fetchLock.WaitAsync(cancellationToken);
         try
@@ -126,7 +127,7 @@ public sealed class UsageService : IDisposable
             AppConfig config = AppConfigStore.Load();
             Task<(TokenReport? codex, TokenReport? claude)> tokenStatsTask = ComputeTokenStatsSafelyAsync(config);
             Task<TokenReport?> openCodeGoTokensTask = ComputeOpenCodeGoTokenStatsSafelyAsync(config);
-            IReadOnlyList<ProviderUsage> providers = await FetchProvidersAsync(config, cancellationToken);
+            IReadOnlyList<ProviderUsage> providers = await FetchProvidersAsync(config, cancellationToken, retryAntigravityLogin);
             (TokenReport? codexTokens, TokenReport? claudeTokens) = await tokenStatsTask;
             TokenReport? openCodeGoTokens = await openCodeGoTokensTask;
             providers = AttachTokenStats(providers, codexTokens, claudeTokens, openCodeGoTokens);
@@ -142,7 +143,8 @@ public sealed class UsageService : IDisposable
         }
     }
 
-    internal async Task<IReadOnlyList<ProviderUsage>> FetchProvidersAsync(AppConfig config, CancellationToken cancellationToken)
+    internal async Task<IReadOnlyList<ProviderUsage>> FetchProvidersAsync(
+        AppConfig config, CancellationToken cancellationToken, bool retryAntigravityLogin = false)
     {
         List<ProviderUsage> providers = [];
         List<ProfileConfig> enabledProfiles = config.Profiles
@@ -172,7 +174,7 @@ public sealed class UsageService : IDisposable
         }
 
         await AddExternalProviderAsync(providers, enabledProfiles, "gemini", "G",
-            (home, token) => _geminiUsageService.FetchAsync(home, token), cancellationToken);
+            (home, token) => _geminiUsageService.FetchAsync(home, token, retryAntigravityLogin), cancellationToken);
         await AddExternalProviderAsync(providers, enabledProfiles, "cursor", "U",
             (home, token) => _cursorUsageService.FetchAsync(home, token), cancellationToken);
         await AddExternalProviderAsync(providers, enabledProfiles, "grok", "X",
@@ -309,7 +311,7 @@ public sealed class UsageService : IDisposable
         catch (ProviderLoginRequiredException ex)
         {
             ProviderDiagnostics.Record(profile.Provider, profile.Label, ex);
-            return AppConfigStore.IsPluginProvider(profile.Provider)
+            return AppConfigStore.IsPluginProvider(profile.Provider) || AppConfigStore.IsProvider(profile, "gemini")
                 ? Unavailable(profile, accent, "Login Required") with { StatusHint = ex.Message }
                 : Unavailable(profile, accent, "Login Required");
         }

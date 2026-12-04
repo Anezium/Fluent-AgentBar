@@ -16,9 +16,10 @@ internal static class ProfileLoginService
 
     internal const string GeminiCliDocsUrl = "https://github.com/google-gemini/gemini-cli";
 
-    public static bool StartLogin(ProfileConfig profile, out string errorMessage)
+    public static bool StartLogin(ProfileConfig profile, out string errorMessage, out bool antigravityLogin)
     {
         errorMessage = string.Empty;
+        antigravityLogin = false;
 
         try
         {
@@ -31,12 +32,22 @@ internal static class ProfileLoginService
                 return TryStart(cursorStartInfo, out errorMessage);
             }
 
-            if (string.Equals(provider, "gemini", StringComparison.Ordinal) && !IsOnPath("gemini"))
+            if (string.Equals(provider, "gemini", StringComparison.Ordinal))
             {
-                errorMessage =
-                    "The Gemini CLI was not found on PATH. Install it (npm install -g @google/gemini-cli), " +
-                    $"see {GeminiCliDocsUrl}, then try again.";
-                return false;
+                string? agy = GeminiUsageService.ResolveAntigravityBinary();
+                if (agy is not null)
+                {
+                    antigravityLogin = true;
+                    return TryStart(CreateAntigravityLoginStartInfo(agy), out errorMessage);
+                }
+
+                if (!IsOnPath("gemini"))
+                {
+                    errorMessage =
+                        "Install the Antigravity CLI (agy) for a personal Google account, " +
+                        $"or the Gemini CLI ({GeminiCliDocsUrl}) for a supported Workspace account.";
+                    return false;
+                }
             }
 
             if (string.Equals(provider, "grok", StringComparison.Ordinal) && !IsOnPath("grok"))
@@ -75,7 +86,7 @@ internal static class ProfileLoginService
     private static bool TryStart(ProcessStartInfo startInfo, out string errorMessage)
     {
         errorMessage = string.Empty;
-        Process? process = Process.Start(startInfo);
+        using Process? process = Process.Start(startInfo);
         if (process is null)
         {
             errorMessage = "The login process did not start.";
@@ -123,6 +134,12 @@ internal static class ProfileLoginService
         startInfo.WorkingDirectory = geminiHome;
         return startInfo;
     }
+
+    internal static ProcessStartInfo CreateAntigravityLoginStartInfo(string binary) => new(binary)
+    {
+        UseShellExecute = true,
+        WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+    };
 
     internal static ProcessStartInfo CreateCursorLoginStartInfo(string cursorHome)
     {

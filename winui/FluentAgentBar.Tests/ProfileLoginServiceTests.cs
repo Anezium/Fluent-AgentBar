@@ -5,6 +5,19 @@ namespace FluentAgentBar.Tests;
 public sealed class ProfileLoginServiceTests
 {
     [Fact]
+    public void CreateAntigravityLoginStartInfo_RunsTheResolvedExecutableInteractively()
+    {
+        string binary = @"C:\Program Files\agy\agy.exe";
+        var startInfo = ProfileLoginService.CreateAntigravityLoginStartInfo(binary);
+
+        Assert.Equal(binary, startInfo.FileName);
+        Assert.True(startInfo.UseShellExecute);
+        Assert.False(startInfo.CreateNoWindow);
+        Assert.Empty(startInfo.ArgumentList);
+        Assert.False(startInfo.RedirectStandardInput);
+    }
+
+    [Fact]
     public void CreateClaudeLoginStartInfo_ClearsInferenceOnlyEnvironmentToken()
     {
         string profileHome = Path.Combine(Path.GetTempPath(), "FluentAgentBar.Tests", "claude-login");

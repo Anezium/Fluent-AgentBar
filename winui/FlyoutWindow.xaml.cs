@@ -650,7 +650,7 @@ public sealed partial class FlyoutWindow : Window
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _usageService.FetchAsync();
+        await _usageService.FetchAsync(retryAntigravityLogin: true);
     }
 
     private void OnConfigClick(object sender, RoutedEventArgs e)

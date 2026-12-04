@@ -556,7 +556,7 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
-        if (!ProfileLoginService.StartLogin(profile, out string errorMessage))
+        if (!ProfileLoginService.StartLogin(profile, out string errorMessage, out bool antigravityLogin))
         {
             await ShowMessageAsync($"Could not start {providerName} login", errorMessage);
             return;
@@ -566,6 +566,8 @@ public sealed partial class SettingsWindow : Window
         {
             "claude" => ($"{providerName} login started",
                 $"A console window should open to sign in profile \"{profile.Label}\". Refresh usage afterwards."),
+            "gemini" when antigravityLogin => ("Antigravity login started",
+                "Use the Antigravity CLI (agy) window to sign in with Google. Refresh usage afterwards."),
             "gemini" => ($"{providerName} login started",
                 "A console window should open running the Gemini CLI; it asks you to sign in on first run. " +
                 "Refresh usage afterwards."),
