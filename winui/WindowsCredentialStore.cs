@@ -96,6 +96,26 @@ internal static class WindowsCredentialStore
         }
     }
 
+    // Detect account sign-in, replacement, or removal without copying the credential blob.
+    internal static long? ReadGenericLastWritten(string targetName)
+    {
+        if (!OperatingSystem.IsWindows() ||
+            !CredReadW(targetName, CredTypeGeneric, 0, out IntPtr credential) || credential == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            var written = Marshal.PtrToStructure<Credential>(credential).LastWritten;
+            return ((long)written.dwHighDateTime << 32) | (uint)written.dwLowDateTime;
+        }
+        finally
+        {
+            CredFree(credential);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct Credential
     {

@@ -66,6 +66,82 @@ public sealed class GeminiUsageServiceTests
     // MARK: Antigravity CLI (primary source)
 
     [Fact]
+    public async Task FetchAsync_WithoutWindowsSignIn_DoesNotLaunchAgyEvenOnManualRefresh()
+    {
+        string home = CreateTempDirectory();
+        try
+        {
+            long? revision = null;
+            int launches = 0;
+            var runner = AntigravityRunner("1.5.13", 0, AntigravityUsageReport);
+            using GeminiUsageService service = CreateService(
+                antigravityBinary: @"C:\agy\agy.exe",
+                antigravityCredentialRevision: () => revision,
+                processRunner: (start, token) => { launches++; return runner(start, token); });
+
+            await Assert.ThrowsAsync<ProviderLoginRequiredException>(() => service.FetchAsync(home, default));
+            await Assert.ThrowsAsync<ProviderLoginRequiredException>(() =>
+                service.FetchAsync(home, default, retryAntigravityLogin: true));
+            Assert.Equal(0, launches);
+
+            revision = 1;
+            Assert.Equal("Antigravity", (await service.FetchAsync(home, default)).Plan);
+            Assert.Equal(2, launches);
+
+            revision = null;
+            await Assert.ThrowsAsync<ProviderLoginRequiredException>(() => service.FetchAsync(home, default));
+            Assert.Equal(2, launches);
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task FetchAsync_AuthErrorOnStderrStopsPollingUntilSignInChangesOrManualRefresh(bool timedOut, bool manualRetry)
+    {
+        string home = CreateTempDirectory();
+        try
+        {
+            long revision = 1;
+            bool signedIn = false;
+            int usageCalls = 0;
+            using GeminiUsageService service = CreateService(
+                antigravityBinary: @"C:\agy\agy.exe",
+                antigravityCredentialRevision: () => revision,
+                processRunner: (start, _) =>
+                {
+                    if (start.ArgumentList.Contains("--version"))
+                    {
+                        return Task.FromResult(new GeminiProcessResult(0, "1.5.13"));
+                    }
+
+                    usageCalls++;
+                    return Task.FromResult(signedIn
+                        ? new GeminiProcessResult(0, AntigravityUsageReport)
+                        : new GeminiProcessResult(1, "", "Authentication required. Run 'agy' to log in.", timedOut));
+                });
+
+            await Assert.ThrowsAsync<ProviderLoginRequiredException>(() => service.FetchAsync(home, default));
+            await Assert.ThrowsAsync<ProviderLoginRequiredException>(() => service.FetchAsync(home, default));
+            Assert.Equal(1, usageCalls);
+
+            signedIn = true;
+            revision += manualRetry ? 0 : 1;
+            Assert.Equal("Antigravity", (await service.FetchAsync(home, default, manualRetry)).Plan);
+            Assert.Equal(2, usageCalls);
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task FetchAsync_WithAntigravityReport_MapsGeminiGroupFirstAndShortWindowFirst()
     {
         string home = CreateTempDirectory();
@@ -898,7 +974,8 @@ public sealed class GeminiUsageServiceTests
         HttpClient? httpClient = null,
         GeminiOAuthClient? oauthClient = null,
         Func<ProcessStartInfo, CancellationToken, Task<GeminiProcessResult>>? processRunner = null,
-        Func<string?>? antigravityCredentialReader = null)
+        Func<string?>? antigravityCredentialReader = null,
+        Func<long?>? antigravityCredentialRevision = null)
     {
         return new GeminiUsageService(
             httpClient ?? CreateHttpClient(request =>
@@ -907,7 +984,8 @@ public sealed class GeminiUsageServiceTests
             () => antigravityBinary,
             processRunner ?? ((_, _) => throw new InvalidOperationException("Unexpected process launch")),
             // Never touch the real Credential Manager from tests.
-            antigravityCredentialReader ?? (() => null));
+            antigravityCredentialReader ?? (() => null),
+            antigravityCredentialRevision ?? (() => 1));
     }
 
     private static Func<ProcessStartInfo, CancellationToken, Task<GeminiProcessResult>> AntigravityRunner(

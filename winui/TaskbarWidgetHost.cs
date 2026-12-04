@@ -307,7 +307,7 @@ internal sealed class TaskbarWidgetHost : IDisposable
         switch (commandId)
         {
             case RefreshCommand:
-                _ = _usageService.FetchAsync();
+                _ = _usageService.FetchAsync(retryAntigravityLogin: true);
                 break;
             case SettingsCommand:
                 SettingsWindow.ShowInstance();

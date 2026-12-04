@@ -17,7 +17,7 @@ namespace FluentAgentBar;
 // hardcoded here on purpose: CodexBar does not hardcode them either.
 internal sealed record GeminiOAuthClient(string ClientId, string ClientSecret);
 
-internal sealed record GeminiProcessResult(int ExitCode, string StandardOutput, string StandardError = "");
+internal sealed record GeminiProcessResult(int ExitCode, string StandardOutput, string StandardError = "", bool TimedOut = false);
 
 // Gemini quota, from the two sources that still answer.
 //
@@ -64,6 +64,8 @@ internal sealed class GeminiUsageService : IDisposable
 
     private const string AntigravityUpdateRequiredMessage =
         "The Antigravity CLI is out of date. Run 'agy update', then refresh.";
+    private const string AntigravityLoginRequiredMessage =
+        "Antigravity is not signed in. Run 'agy' or use Login in Settings, then refresh.";
 
     private static readonly TimeSpan MinimumFetchInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan InitialBackoff = TimeSpan.FromMinutes(5);
@@ -78,7 +80,6 @@ internal sealed class GeminiUsageService : IDisposable
     private const long MaximumScannedFileBytes = 64L * 1024 * 1024;
     private const int MaximumScannedBundleFiles = 40;
     private const int MaximumPackageRootAscents = 8;
-    private const int MaximumProcessOutputChars = 1024 * 1024;
 
     private static readonly Regex OAuthClientIdPattern = new(
         """(?:const|let|var)?\s*OAUTH_CLIENT_ID\s*=\s*['"]([\w\-.]+)['"]\s*;""",
@@ -103,10 +104,16 @@ internal sealed class GeminiUsageService : IDisposable
         "log in to",
         "sign in to",
         "login required",
+        "authentication required",
+        "interactive authentication",
+        "waiting for authentication",
+        "accounts.google.com/o/oauth2/",
+        "select login method",
         "unauthenticated",
         "unauthorized",
         "no credentials",
-        "credentials expired"
+        "credentials expired",
+        "invalid_grant"
     ];
 
     // Wording that means the installed agy is too old to be served. Auto-update is
@@ -129,6 +136,7 @@ internal sealed class GeminiUsageService : IDisposable
     private readonly Func<string?> _antigravityBinaryResolver;
     private readonly Func<ProcessStartInfo, CancellationToken, Task<GeminiProcessResult>> _processRunner;
     private readonly Func<string?> _antigravityCredentialReader;
+    private readonly Func<long?> _antigravityCredentialRevision;
     private readonly ConcurrentDictionary<string, GeminiUsageState> _states = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _oauthClientSync = new();
     private GeminiOAuthClient? _cachedOAuthClient;
@@ -149,14 +157,17 @@ internal sealed class GeminiUsageService : IDisposable
         Func<GeminiOAuthClient?>? oauthClientResolver,
         Func<string?>? antigravityBinaryResolver,
         Func<ProcessStartInfo, CancellationToken, Task<GeminiProcessResult>>? processRunner,
-        Func<string?>? antigravityCredentialReader = null)
+        Func<string?>? antigravityCredentialReader = null,
+        Func<long?>? antigravityCredentialRevision = null)
     {
         _httpClient = httpClient;
         _oauthClientResolver = oauthClientResolver ?? ResolveOAuthClient;
         _antigravityBinaryResolver = antigravityBinaryResolver ?? ResolveAntigravityBinary;
-        _processRunner = processRunner ?? RunProcessAsync;
+        _processRunner = processRunner ?? AntigravityProbeProcess.RunAsync;
         _antigravityCredentialReader = antigravityCredentialReader
             ?? (() => WindowsCredentialStore.ReadGenericBlob(AntigravityCredentialTarget));
+        _antigravityCredentialRevision = antigravityCredentialRevision
+            ?? (() => WindowsCredentialStore.ReadGenericLastWritten(AntigravityCredentialTarget));
     }
 
     // The Antigravity CLI keeps {"token":{...},"auth_method":"...","id_token":"<jwt>"}
@@ -181,7 +192,8 @@ internal sealed class GeminiUsageService : IDisposable
         }
     }
 
-    public async Task<ProviderUsageSnapshot> FetchAsync(string home, CancellationToken cancellationToken)
+    public async Task<ProviderUsageSnapshot> FetchAsync(
+        string home, CancellationToken cancellationToken, bool retryAntigravityLogin = false)
     {
         string normalizedHome = NormalizeHome(home);
         GeminiUsageState state = _states.GetOrAdd(normalizedHome, _ => new GeminiUsageState());
@@ -190,6 +202,18 @@ internal sealed class GeminiUsageService : IDisposable
         try
         {
             DateTimeOffset now = DateTimeOffset.UtcNow;
+            long? credentialRevision = _antigravityCredentialRevision();
+            if (credentialRevision != state.AntigravityCredentialRevision ||
+                (retryAntigravityLogin && state.AntigravityLoginRequired))
+            {
+                state.AntigravityCredentialRevision = credentialRevision;
+                state.AntigravityLoginRequired = false;
+                state.CachedSnapshot = null;
+                state.NextAllowedFetch = DateTimeOffset.MinValue;
+                state.Backoff = TimeSpan.Zero;
+                state.LastFailureMessage = null;
+            }
+
             if (state.CachedSnapshot is not null && now - state.LastSuccessfulFetch < MinimumFetchInterval)
             {
                 return state.CachedSnapshot;
@@ -269,31 +293,39 @@ internal sealed class GeminiUsageService : IDisposable
     {
         string? antigravityBinary = _antigravityBinaryResolver();
         bool hasGeminiCredentials = File.Exists(Path.Combine(home, CredentialsFileName));
-        ProviderUpdateRequiredException? outdatedAntigravity = null;
+        Exception? antigravityFailure = null;
 
         if (!string.IsNullOrWhiteSpace(antigravityBinary))
         {
-            try
+            if (state.AntigravityLoginRequired || state.AntigravityCredentialRevision is null)
             {
-                return await FetchAntigravitySnapshotAsync(antigravityBinary!, cancellationToken);
+                antigravityFailure = new ProviderLoginRequiredException(AntigravityLoginRequiredMessage);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            else
             {
-                throw;
-            }
-            catch (ProviderUpdateRequiredException ex) when (hasGeminiCredentials)
-            {
-                outdatedAntigravity = ex;
-            }
-            catch (Exception ex) when (hasGeminiCredentials)
-            {
-                Debug.WriteLine(ex);
+                try
+                {
+                    ProviderUsageSnapshot snapshot =
+                        await FetchAntigravitySnapshotAsync(antigravityBinary, cancellationToken);
+                    state.AntigravityCredentialRevision = _antigravityCredentialRevision();
+                    return snapshot;
+                }
+                catch (ProviderLoginRequiredException ex)
+                {
+                    state.AntigravityLoginRequired = true;
+                    state.AntigravityCredentialRevision = _antigravityCredentialRevision();
+                    antigravityFailure = ex;
+                }
+                catch (Exception ex) when (hasGeminiCredentials && !cancellationToken.IsCancellationRequested)
+                {
+                    antigravityFailure = ex;
+                }
             }
         }
 
         if (!hasGeminiCredentials)
         {
-            throw new ProviderLoginRequiredException(NoUsableSourceMessage);
+            throw antigravityFailure ?? new ProviderLoginRequiredException(NoUsableSourceMessage);
         }
 
         try
@@ -302,11 +334,11 @@ internal sealed class GeminiUsageService : IDisposable
             GeminiCredentials credentials = LoadCredentials(home);
             return await FetchGeminiOAuthSnapshotAsync(home, state, credentials, cancellationToken);
         }
-        catch (Exception ex) when (outdatedAntigravity is not null && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (antigravityFailure is not null && !cancellationToken.IsCancellationRequested)
         {
-            // The Gemini CLI path could not stand in, so the outdated agy is what the user can act on.
+            // A stale Gemini CLI login must not mask what happened to the primary source.
             Debug.WriteLine(ex);
-            throw outdatedAntigravity;
+            throw antigravityFailure;
         }
     }
 
@@ -325,14 +357,14 @@ internal sealed class GeminiUsageService : IDisposable
 
         try
         {
-            string version = (await RunAntigravityAsync(
+            GeminiProcessResult version = await RunAntigravityAsync(
                 binary,
                 workingDirectory,
                 ["--version"],
                 AntigravityVersionTimeout,
-                cancellationToken)).StandardOutput.Trim();
+                cancellationToken);
 
-            EnsureSupportedAntigravityVersion(version);
+            EnsureSupportedAntigravityVersion(version.StandardOutput);
 
             GeminiProcessResult report = await RunAntigravityAsync(
                 binary,
@@ -340,12 +372,6 @@ internal sealed class GeminiUsageService : IDisposable
                 ["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"],
                 AntigravityUsageTimeout,
                 cancellationToken);
-
-            if (report.ExitCode != 0 &&
-                IsUpdateRequiredMessage(report.StandardOutput + "\n" + report.StandardError))
-            {
-                throw new ProviderUpdateRequiredException(AntigravityUpdateRequiredMessage);
-            }
 
             ProviderUsageSnapshot snapshot = ParseAntigravityUsageReport(report.StandardOutput);
             string? email = ReadAntigravityAccountEmailSafely();
@@ -412,7 +438,24 @@ internal sealed class GeminiUsageService : IDisposable
             throw new InvalidOperationException("The Antigravity CLI did not answer in time.");
         }
 
-        return result;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (result.ExitCode != 0 || result.TimedOut || string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            string diagnostic = result.StandardError + "\n" + result.StandardOutput;
+            if (IsLoginRequiredMessage(diagnostic))
+            {
+                throw new ProviderLoginRequiredException(AntigravityLoginRequiredMessage);
+            }
+
+            if (IsUpdateRequiredMessage(diagnostic))
+            {
+                throw new ProviderUpdateRequiredException(AntigravityUpdateRequiredMessage);
+            }
+        }
+
+        return result.TimedOut
+            ? throw new InvalidOperationException("The Antigravity CLI did not answer in time.")
+            : result;
     }
 
     internal static void EnsureSupportedAntigravityVersion(string version)
@@ -445,8 +488,7 @@ internal sealed class GeminiUsageService : IDisposable
             string error = ReadString(root, "error") ?? $"status {status ?? "unknown"}";
             if (IsLoginRequiredMessage(error))
             {
-                throw new ProviderLoginRequiredException(
-                    "Antigravity is not signed in. Run 'agy' to sign in.");
+                throw new ProviderLoginRequiredException(AntigravityLoginRequiredMessage);
             }
 
             if (IsUpdateRequiredMessage(error))
@@ -625,18 +667,17 @@ internal sealed class GeminiUsageService : IDisposable
     internal static string? ResolveAntigravityBinary()
     {
         string? fromEnvironment = Trimmed(Environment.GetEnvironmentVariable(AntigravityBinaryEnvironmentVariable));
-        if (fromEnvironment is not null && File.Exists(fromEnvironment))
+        if (fromEnvironment is not null &&
+            string.Equals(Path.GetExtension(fromEnvironment), ".exe", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(fromEnvironment))
         {
-            return fromEnvironment;
+            return Path.GetFullPath(fromEnvironment);
         }
 
-        foreach (string fileName in (string[])["agy.exe", "agy.cmd", "agy.bat", "agy"])
+        string? executable = ResolveExecutableOnPath("agy.exe");
+        if (executable is not null)
         {
-            string? resolved = ResolveExecutableOnPath(fileName);
-            if (resolved is not null)
-            {
-                return resolved;
-            }
+            return Path.GetFullPath(executable);
         }
 
         string installed = Path.Combine(
@@ -645,47 +686,6 @@ internal sealed class GeminiUsageService : IDisposable
             "bin",
             "agy.exe");
         return File.Exists(installed) ? installed : null;
-    }
-
-    private static async Task<GeminiProcessResult> RunProcessAsync(
-        ProcessStartInfo startInfo,
-        CancellationToken cancellationToken)
-    {
-        using Process process = new() { StartInfo = startInfo };
-        if (!process.Start())
-        {
-            throw new InvalidOperationException("Could not start the Antigravity CLI.");
-        }
-
-        try
-        {
-            // The CLI must never wait on a console it does not have.
-            process.StandardInput.Close();
-
-            Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            Task<string> standardError = process.StandardError.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
-            await Task.WhenAll(standardOutput, standardError);
-
-            string output = standardOutput.Result;
-            if (output.Length > MaximumProcessOutputChars)
-            {
-                output = output[..MaximumProcessOutputChars];
-            }
-
-            string error = standardError.Result;
-            if (error.Length > MaximumProcessOutputChars)
-            {
-                error = error[..MaximumProcessOutputChars];
-            }
-
-            return new GeminiProcessResult(process.ExitCode, output, error);
-        }
-        catch (OperationCanceledException)
-        {
-            TryKillProcess(process);
-            throw;
-        }
     }
 
     private static void TryKillProcess(Process process)
@@ -1800,6 +1800,8 @@ internal sealed class GeminiUsageService : IDisposable
         public TimeSpan Backoff { get; set; }
 
         public string? LastFailureMessage { get; set; }
+        public long? AntigravityCredentialRevision { get; set; }
+        public bool AntigravityLoginRequired { get; set; }
 
         public string? AccessToken { get; set; }
 
