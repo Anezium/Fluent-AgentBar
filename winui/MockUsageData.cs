@@ -563,7 +563,8 @@ internal static class MockUsageData
 
     public static ProfileUsage CreateUnavailableProfile(ProfileConfig profile)
     {
-        return new ProfileUsage(profile.Label, string.Empty, string.Empty, 0, 0, false, AccentColorFor(profile.Provider))
+        string email = AppConfigStore.IsProvider(profile, "gemini") ? GeminiProfileSettings.Email(profile) ?? string.Empty : string.Empty;
+        return new ProfileUsage(profile.Label, email, string.Empty, 0, 0, false, AccentColorFor(profile.Provider))
         {
             Provider = profile.Provider,
             Home = profile.Home,
@@ -576,6 +577,10 @@ internal static class MockUsageData
 
     public static IReadOnlyList<ProviderUsage> CreateProviders(AppConfig config)
     {
+        List<ProfileUsage> geminiProfiles = config.Profiles
+            .Where(profile => AppConfigStore.IsProvider(profile, "gemini") && profile.Enabled)
+            .Select(CreateUnavailableProfile)
+            .ToList();
         List<ProfileUsage> codexProfiles = config.Profiles
             .Where(profile => AppConfigStore.IsProvider(profile, "codex") && profile.Enabled)
             .Select((profile, index) => new ProfileUsage(
@@ -593,15 +598,16 @@ internal static class MockUsageData
                 IsActiveCodexAccount = CodexAccountSwitchService.IsActiveProfile(profile)
             })
             .ToList();
-        if (codexProfiles.Count == 0)
+        if (codexProfiles.Count == 0 && geminiProfiles.Count == 0)
         {
             codexProfiles.Add(CreatePrimaryProfile(config));
         }
 
-        List<ProviderUsage> providers =
-        [
-            new ProviderUsage("Codex", "C", codexProfiles)
-        ];
+        List<ProviderUsage> providers = [];
+        if (codexProfiles.Count > 0)
+        {
+            providers.Add(new ProviderUsage("Codex", "C", codexProfiles));
+        }
 
         List<ProfileUsage> claudeProfiles = config.Profiles
             .Where(profile => AppConfigStore.IsProvider(profile, "claude") && profile.Enabled)
@@ -616,6 +622,11 @@ internal static class MockUsageData
         if (claudeProfiles.Count > 0)
         {
             providers.Add(new ProviderUsage("Claude", "A", claudeProfiles));
+        }
+
+        if (geminiProfiles.Count > 0)
+        {
+            providers.Add(new ProviderUsage("Gemini", "G", geminiProfiles));
         }
 
         return providers;

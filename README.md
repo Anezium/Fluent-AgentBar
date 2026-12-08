@@ -18,7 +18,7 @@ This app provides:
 - One-click Codex account switching from the flyout or taskbar context menu, with Codex force-close and reopen flow.
 - Settings controls for startup, profile creation, rename, enable/disable, folder open, and refresh config.
 - Claude usage through configured Claude CLI credential directories.
-- Gemini CLI, Cursor and Grok usage through the credentials those tools already store on disk (see Supported providers).
+- Multiple Gemini accounts through Antigravity, plus Cursor and Grok usage through their existing tool sign-ins (see Supported providers).
 - OpenCode Go usage through the subscription API key entered in Settings.
 - Local token and USD cost summaries from Codex and Claude session logs and from opencode's local history for OpenCode Go.
 - Local config at `%APPDATA%\Fluent AgentBar\config.json`.
@@ -52,14 +52,14 @@ default to 0.1× (read) and 1.25× (write) the input price:
 
 Each profile names a provider and a home directory. Codex and Claude profiles get
 their own app-managed folder, so the same machine can hold several accounts side by
-side. Gemini, Cursor and Grok read the state of the installed tool instead, so their
-home is that tool's own directory and the profile name is only a label.
+side. Gemini profiles can track a specific Google account by email. Cursor and Grok
+read the state of the installed tool, so their home is that tool's own directory.
 
 | Provider | Credentials read from | Login action |
 | --- | --- | --- |
 | Codex | `CODEX_HOME`, by default `%APPDATA%\Fluent AgentBar\profiles\<profile>`; accounts and quotas come from `codex app-server` | `codex login` in a hidden console, which opens the browser flow |
 | Claude | `CLAUDE_CONFIG_DIR`, by default `%USERPROFILE%\.claude` for the first profile and `%APPDATA%\Fluent AgentBar\profiles\claude-<profile>` afterwards | `claude /login` in a visible console |
-| Gemini | the Antigravity CLI (`agy -p /usage`) with its existing Windows sign-in; otherwise `%USERPROFILE%\.gemini\oauth_creds.json` written by the Gemini CLI (Google stopped serving consumer Gemini CLI OAuth in June 2026) | `agy` in a visible console when installed, otherwise `gemini`. Quota refreshes cannot start the sign-in helper. |
+| Gemini | `agy -p /usage` with the live or saved Antigravity sign-in for each account. Profiles without an email still follow the live sign-in and can fall back to `%USERPROFILE%\.gemini\oauth_creds.json` for supported Workspace accounts. | In **Settings → Add profile → Gemini**, import a detected account or choose **Sign in with another Google account**. |
 | Cursor | `%APPDATA%\Cursor\auth.json` written by the `cursor-agent` CLI, or the session stored by the Cursor desktop app in `state.vscdb`; the freshest unexpired token wins | `cursor-agent login` in a visible console when the CLI is installed, otherwise opens <https://cursor.com/dashboard> and you sign in inside the Cursor app |
 | Grok Build | `%USERPROFILE%\.grok`, written by the Grok CLI | `grok login` in a visible console; install the CLI from <https://x.ai/cli> (the published `install.sh` is macOS/Linux only) |
 | OpenCode Go | the API key from <https://opencode.ai/console/go>, pasted when the profile is added and kept in Windows Credential Manager; quotas come from `GET https://opencode.ai/zen/go/v1/usage` | **API key** replaces the key (it is checked before it is saved) |
@@ -67,6 +67,13 @@ home is that tool's own directory and the profile name is only a label.
 Codex and Claude expose a short rolling window plus a weekly window. Claude also
 reports model-scoped weekly windows — a premium model such as Fable gets its own
 weekly quota — which the flyout shows as a separate group under the account.
+
+Gemini profiles show each account's 5-hour and weekly quotas. **Edit** a Gemini
+profile to turn on **Show Claude and GPT models** for its Antigravity report.
+AgentBar shares the Windows user-encrypted account files in
+`%LOCALAPPDATA%\agy-accounts\accounts` with the `agy-account` rotation script.
+It restores the previously active Antigravity sign-in after a temporary switch.
+Removing a profile leaves its saved account available for import again.
 
 OpenCode Go shows its rolling 5-hour, weekly and monthly windows. Its token
 history and cost come from opencode's local store
