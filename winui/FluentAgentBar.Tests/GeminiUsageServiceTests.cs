@@ -46,14 +46,14 @@ public sealed class GeminiUsageServiceTests
                   "name": "Weekly Limit Remaining",
                   "window": "weekly",
                   "remaining_fraction": 1,
-                  "reset_time": "2026-09-22T08:29:20Z"
+                  "reset_time": "1970-01-01T00:00:00Z"
                 },
                 {
                   "id": "3p-5h",
                   "name": "Five Hour Limit Remaining",
                   "window": "5h",
                   "remaining_fraction": 1,
-                  "reset_time": "2026-09-15T13:29:20Z"
+                  "reset_time": "1999-12-31T23:59:59Z"
                 }
               ]
             }
@@ -151,7 +151,12 @@ public sealed class GeminiUsageServiceTests
                 antigravityBinary: @"C:\agy\agy.exe",
                 processRunner: AntigravityRunner("1.2.3", 0, AntigravityUsageReport));
 
-            ProviderUsageSnapshot snapshot = await service.FetchAsync(home, CancellationToken.None);
+            ProfileConfig profile = new() { Provider = "gemini", Home = home };
+            ProviderUsageSnapshot hidden = await service.FetchAsync(profile, CancellationToken.None);
+            Assert.Equal("Gemini Models", Assert.Single(hidden.Groups).Name);
+
+            GeminiProfileSettings.SetShowOtherModels(profile, true);
+            ProviderUsageSnapshot snapshot = await service.FetchAsync(profile, CancellationToken.None);
 
             Assert.Equal("Antigravity", snapshot.Plan);
             Assert.Equal(string.Empty, snapshot.Email);
@@ -172,6 +177,7 @@ public sealed class GeminiUsageServiceTests
             Assert.Equal("Claude and GPT models", thirdParty.Name);
             Assert.Equal(["5h", "Weekly"], thirdParty.Windows.Select(window => window.Label));
             Assert.Equal([100, 100], thirdParty.Windows.Select(window => window.RemainingPercent));
+            Assert.All(thirdParty.Windows, window => Assert.Null(window.ResetAt));
         }
         finally
         {

@@ -174,7 +174,7 @@ public sealed class UsageService : IDisposable
         }
 
         await AddExternalProviderAsync(providers, enabledProfiles, "gemini", "G",
-            (home, token) => _geminiUsageService.FetchAsync(home, token, retryAntigravityLogin), cancellationToken);
+            (ProfileConfig profile, CancellationToken token) => _geminiUsageService.FetchAsync(profile, token, retryAntigravityLogin), cancellationToken);
         await AddExternalProviderAsync(providers, enabledProfiles, "cursor", "U",
             (home, token) => _cursorUsageService.FetchAsync(home, token), cancellationToken);
         await AddExternalProviderAsync(providers, enabledProfiles, "grok", "X",
@@ -1162,7 +1162,8 @@ public sealed class UsageService : IDisposable
         Windows.UI.Color accentColor,
         string plan = "")
     {
-        return new ProfileUsage(profile.Label, string.Empty, plan, 0, 0, false, accentColor)
+        string email = AppConfigStore.IsProvider(profile, "gemini") ? GeminiProfileSettings.Email(profile) ?? string.Empty : string.Empty;
+        return new ProfileUsage(profile.Label, email, plan, 0, 0, false, accentColor)
         {
             Provider = profile.Provider,
             Home = profile.Home,

@@ -35,6 +35,15 @@ public partial class App : Application
         }
 
         _singleInstanceService = startup.Service;
+        try
+        {
+            await AntigravityAccountService.Default.RecoverAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Antigravity credential recovery failed: {ex.GetType().Name}");
+        }
+
         WindowsStartupService.TrySyncRegisteredExecutable();
         AppConfigStore.StartExternalChangeWatch();
         _usageService = new UsageService();
