@@ -132,7 +132,7 @@ public partial class App : Application
         widget.Closed -= OnTaskbarWidgetClosed;
     }
 
-    private void OnExitRequested(object? sender, EventArgs e)
+    private async void OnExitRequested(object? sender, EventArgs e)
     {
         if (_exiting)
         {
@@ -142,8 +142,9 @@ public partial class App : Application
         _exiting = true;
         StopTaskbarReconcileTimer();
         StopWidgetRecoveryTimer();
-        _usageService?.Dispose();
         SettingsWindow.CloseInstance();
+        await AntigravityAccountService.Default.StopAsync();
+        _usageService?.Dispose();
         _flyoutWindow?.Close();
         CloseTaskbarWidgets();
         Exit();

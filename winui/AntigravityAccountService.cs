@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -29,6 +30,8 @@ internal sealed class AntigravityAccountService(
     private static readonly TimeSpan LoginTimeout = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan LoginPollInterval = TimeSpan.FromSeconds(2);
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly ConcurrentDictionary<string, long> _signInRevisions = new(StringComparer.OrdinalIgnoreCase);
 
     internal static AntigravityAccountService Default { get; } = new(
         new WindowsAntigravityCredentialStore(),
@@ -38,12 +41,24 @@ internal sealed class AntigravityAccountService(
         @"Local\FluentAgentBar.AgyCredentialSwap");
 
     internal Task RecoverAsync(CancellationToken token = default) =>
-        WithSlotAsync(() => Task.FromResult(true), token);
+        WithSlotAsync(_ => Task.FromResult(true), token);
+
+    internal async Task StopAsync()
+    {
+        _lifetime.Cancel();
+        // Wait for the worker's finally block before the desktop app exits.
+        await _gate.WaitAsync().ConfigureAwait(false);
+        _gate.Release();
+    }
 
     internal Task<long?> ReadLiveRevisionAsync(CancellationToken token) =>
-        WithSlotAsync(() => Task.FromResult(credentials.ReadRevision()), token);
+        WithSlotAsync(_ => Task.FromResult(credentials.ReadRevision()), token);
 
-    internal Task<IReadOnlyList<AntigravityAccount>> DetectAsync(CancellationToken token) => WithSlotAsync(() =>
+    internal long ReadSignInRevision(string email) => _signInRevisions.GetValueOrDefault(email);
+
+    private void AdvanceSignInRevision(string email) => _signInRevisions.AddOrUpdate(email, 1, (_, value) => value + 1);
+
+    internal Task<IReadOnlyList<AntigravityAccount>> DetectAsync(CancellationToken token) => WithSlotAsync(_ =>
     {
         List<AntigravityAccount> detected = [.. accounts.List()];
         string? email = ReadLiveEmail();
@@ -55,7 +70,7 @@ internal sealed class AntigravityAccountService(
         return Task.FromResult<IReadOnlyList<AntigravityAccount>>(detected);
     }, token);
 
-    internal Task ImportAsync(AntigravityAccount account, CancellationToken token) => WithSlotAsync(() =>
+    internal Task ImportAsync(AntigravityAccount account, CancellationToken token) => WithSlotAsync(_ =>
     {
         byte[]? live = credentials.Read();
         byte[]? saved = null;
@@ -70,6 +85,7 @@ internal sealed class AntigravityAccountService(
                 throw new ProviderLoginRequiredException("This Antigravity account is no longer available. Sign in again to add it.");
             }
 
+            AdvanceSignInRevision(account.Email);
             return Task.FromResult(true);
         }
         finally
@@ -82,7 +98,7 @@ internal sealed class AntigravityAccountService(
     internal Task<AntigravityUsageResult> RunUsageAsync(
         AntigravityAccount? requested,
         Func<CancellationToken, Task<GeminiProcessResult>> run,
-        CancellationToken token) => WithSlotAsync(async () =>
+        CancellationToken token) => WithSlotAsync(async operationToken =>
     {
         if (requested is null)
         {
@@ -91,7 +107,7 @@ internal sealed class AntigravityAccountService(
                 throw new ProviderLoginRequiredException("Antigravity is not signed in. Run 'agy' or use Login in Settings, then refresh.");
             }
 
-            GeminiProcessResult report = await run(token).ConfigureAwait(false);
+            GeminiProcessResult report = await run(operationToken).ConfigureAwait(false);
             return new AntigravityUsageResult(report, ReadLiveEmail(), credentials.ReadRevision());
         }
 
@@ -101,7 +117,7 @@ internal sealed class AntigravityAccountService(
         {
             if (Matches(original, requested.Email))
             {
-                return await RunForAccountAsync(requested, run, token).ConfigureAwait(false);
+                return await RunForAccountAsync(requested, run, operationToken).ConfigureAwait(false);
             }
 
             alternate = accounts.Read(requested.Email);
@@ -110,13 +126,12 @@ internal sealed class AntigravityAccountService(
                 throw new ProviderLoginRequiredException("No saved Antigravity sign-in for this account. Sign in again from Settings.");
             }
 
-            token.ThrowIfCancellationRequested();
             AntigravityRestore restore = new(original, requested.Email);
-            accounts.WriteRestore(restore);
+            PrepareRestore(restore, operationToken);
             try
             {
                 credentials.Write(alternate);
-                return await RunForAccountAsync(requested, run, token).ConfigureAwait(false);
+                return await RunForAccountAsync(requested, run, operationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -171,15 +186,14 @@ internal sealed class AntigravityAccountService(
         string? label,
         IReadOnlyList<AntigravityAccount> knownAccounts,
         Func<IAntigravityLoginSession> startLogin,
-        CancellationToken token) => WithSlotAsync(async () =>
+        CancellationToken token) => WithSlotAsync(async operationToken =>
     {
         byte[]? original = credentials.Read();
         try
         {
             SaveKnownOriginal(original, knownAccounts);
-            token.ThrowIfCancellationRequested();
             AntigravityRestore restore = new(original, null, RestoreIfMissing: true);
-            accounts.WriteRestore(restore);
+            PrepareRestore(restore, operationToken);
             try
             {
                 if (original is not null)
@@ -198,12 +212,12 @@ internal sealed class AntigravityAccountService(
                         {
                             restore = restore with { TemporaryEmail = email };
                             accounts.WriteRestore(restore);
-                            token.ThrowIfCancellationRequested();
+                            operationToken.ThrowIfCancellationRequested();
                             account = new AntigravityAccount(email, label ?? AntigravityAccount.DefaultLabel(email));
                             break;
                         }
 
-                        token.ThrowIfCancellationRequested();
+                        operationToken.ThrowIfCancellationRequested();
                         if (session.HasExited)
                         {
                             throw new InvalidOperationException("Antigravity closed before Google sign-in finished.");
@@ -218,9 +232,9 @@ internal sealed class AntigravityAccountService(
                         // can still be guarded and undone before the operation exits.
                         try
                         {
-                            await Task.Delay(LoginPollInterval, clock, token).ConfigureAwait(false);
+                            await Task.Delay(LoginPollInterval, clock, operationToken).ConfigureAwait(false);
                         }
-                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        catch (OperationCanceledException) when (operationToken.IsCancellationRequested)
                         {
                         }
                     }
@@ -235,6 +249,7 @@ internal sealed class AntigravityAccountService(
                     }
 
                     accounts.Save(knownAccounts.FirstOrDefault(known => SameEmail(known.Email, account.Email)) ?? account, signedIn);
+                    AdvanceSignInRevision(account.Email);
                     return account;
                 }
                 finally
@@ -278,6 +293,38 @@ internal sealed class AntigravityAccountService(
         }
     }
 
+    private void PrepareRestore(AntigravityRestore restore, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        accounts.WriteRestore(restore);
+        try
+        {
+            // External agy tools don't necessarily share the mutex. Recheck after the
+            // journal flush so we don't replace a newer login with the saved one.
+            byte[]? current = credentials.Read();
+            try
+            {
+                if (current is null ? restore.Original is not null :
+                    restore.Original is null || !current.AsSpan().SequenceEqual(restore.Original))
+                {
+                    throw new InvalidOperationException("The active Antigravity sign-in changed. Try again.");
+                }
+
+                token.ThrowIfCancellationRequested();
+            }
+            finally
+            {
+                Clear(current);
+            }
+        }
+        catch
+        {
+            // Nothing has been installed by this transaction yet.
+            accounts.ClearRestore();
+            throw;
+        }
+    }
+
     private void FinishRestore(AntigravityRestore restore)
     {
         byte[]? current = credentials.Read();
@@ -304,8 +351,10 @@ internal sealed class AntigravityAccountService(
         }
     }
 
-    private async Task<T> WithSlotAsync<T>(Func<Task<T>> action, CancellationToken token)
+    private async Task<T> WithSlotAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken callerToken)
     {
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(callerToken, _lifetime.Token);
+        CancellationToken token = linked.Token;
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
@@ -330,7 +379,7 @@ internal sealed class AntigravityAccountService(
                 {
                     token.ThrowIfCancellationRequested();
                     Recover();
-                    return action().GetAwaiter().GetResult();
+                    return action(token).GetAwaiter().GetResult();
                 }
                 finally
                 {

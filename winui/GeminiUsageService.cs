@@ -228,11 +228,11 @@ internal sealed class GeminiUsageService : IDisposable
         try
         {
             DateTimeOffset now = DateTimeOffset.UtcNow;
-            // Temporary swaps rewrite the live revision. Only a legacy profile
-            // follows that revision. Named accounts keep their own cache/backoff.
+            // Temporary swaps rewrite the live revision. Named accounts only
+            // invalidate their own cache/backoff after an import or sign-in.
             long? credentialRevision = requested is null
                 ? await ReadLiveRevisionAsync(cancellationToken)
-                : null;
+                : _antigravityAccounts.ReadSignInRevision(requested.Email);
             if (credentialRevision != state.AntigravityCredentialRevision ||
                 (retryAntigravityLogin && state.AntigravityLoginRequired))
             {
@@ -338,7 +338,10 @@ internal sealed class GeminiUsageService : IDisposable
                 {
                     (ProviderUsageSnapshot snapshot, long? revision) =
                         await FetchAntigravitySnapshotAsync(antigravityBinary, requested, cancellationToken);
-                    state.AntigravityCredentialRevision = revision;
+                    if (requested is null)
+                    {
+                        state.AntigravityCredentialRevision = revision;
+                    }
                     return snapshot;
                 }
                 catch (ProviderLoginRequiredException ex)

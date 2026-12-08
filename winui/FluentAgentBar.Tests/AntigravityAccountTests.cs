@@ -148,6 +148,45 @@ public sealed class AntigravityAccountTests
         Assert.Equal(1, fixture.Credential.Writes);
     }
 
+    [Fact]
+    public async Task Fetch_AbortsBeforeWritingIfTheEntryChangesWhilePreparingTheJournal()
+    {
+        Fixture fixture = new();
+        fixture.Credential.Live = Blob(Original);
+        fixture.Snapshots.Save(Alternate, Blob(Alternate));
+        byte[] external = Blob(Alternate, "external-login-to-requested-account");
+        fixture.Snapshots.OnWriteRestore = () => fixture.Credential.Live = external;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Accounts.RunUsageAsync(
+            Alternate, _ => throw new Xunit.Sdk.XunitException("The usage probe should not run."), CancellationToken.None));
+
+        Assert.Equal(external, fixture.Credential.Live);
+        Assert.Equal(0, fixture.Credential.Writes);
+        Assert.Null(fixture.Snapshots.Restore);
+    }
+
+    [Fact]
+    public async Task Shutdown_CancelsTheProbeAndWaitsForTheOriginalCredentialToBeRestored()
+    {
+        Fixture fixture = new();
+        fixture.Credential.Live = Blob(Original);
+        fixture.Snapshots.Save(Alternate, Blob(Alternate));
+        TaskCompletionSource active = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AntigravityUsageResult> pending = fixture.Accounts.RunUsageAsync(Alternate, async token =>
+        {
+            active.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new GeminiProcessResult(0, UsageReport);
+        }, CancellationToken.None);
+        await active.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await fixture.Accounts.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(Blob(Original), fixture.Credential.Live);
+        Assert.Null(fixture.Snapshots.Restore);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
@@ -280,6 +319,38 @@ public sealed class AntigravityAccountTests
         Assert.Null(fixture.Snapshots.Restore);
     }
 
+    [Fact]
+    public async Task SignIn_RefreshesAnExistingAccountAndOnlyInvalidatesThatAccountsCache()
+    {
+        Fixture fixture = new();
+        fixture.Credential.Live = Blob(Original);
+        fixture.Snapshots.Save(Alternate, Blob(Alternate));
+        List<string?> probed = [];
+        using GeminiUsageService service = fixture.UsageService((_, _) =>
+        {
+            probed.Add(AntigravityAccountService.GetEmail(fixture.Credential.Live));
+            return Task.FromResult(new GeminiProcessResult(0, UsageReport));
+        }, addVersion: true);
+        ProfileConfig original = GeminiProfileSettings.Create(Original);
+        ProfileConfig alternate = GeminiProfileSettings.Create(Alternate);
+        await service.FetchAsync(original, CancellationToken.None);
+        await service.FetchAsync(alternate, CancellationToken.None);
+
+        byte[] refreshed = Blob(Alternate, "re-signed-in");
+        await fixture.Accounts.SignInAsync(null, [Original, Alternate], () =>
+        {
+            fixture.Credential.Live = refreshed;
+            return new LoginSession(() => { });
+        }, CancellationToken.None);
+
+        Assert.Equal(refreshed, fixture.Snapshots.Read(Alternate.Email));
+        Assert.Equal(Alternate, fixture.Snapshots.List().Single(account => account.Email == Alternate.Email));
+        await service.FetchAsync(original, CancellationToken.None);
+        await service.FetchAsync(alternate, CancellationToken.None);
+        Assert.Equal([Original.Email, Alternate.Email, Alternate.Email], probed);
+        Assert.Equal(Blob(Original), fixture.Credential.Live);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -404,12 +475,18 @@ public sealed class AntigravityAccountTests
     {
         private readonly Dictionary<string, (AntigravityAccount Account, byte[] Blob)> _saved = new(StringComparer.OrdinalIgnoreCase);
         public AntigravityRestore? Restore { get; private set; }
+        public Action? OnWriteRestore { get; set; }
         public int RestoreWrites { get; private set; }
         public IReadOnlyList<AntigravityAccount> List() => _saved.Values.Select(entry => entry.Account).ToList();
         public byte[]? Read(string email) => _saved.TryGetValue(email, out var entry) ? entry.Blob.ToArray() : null;
         public void Save(AntigravityAccount account, byte[] blob) => _saved[account.Email] = (account, blob.ToArray());
         public AntigravityRestore? ReadRestore() => Restore is null ? null : Clone(Restore);
-        public void WriteRestore(AntigravityRestore restore) { RestoreWrites++; Restore = Clone(restore); }
+        public void WriteRestore(AntigravityRestore restore)
+        {
+            RestoreWrites++;
+            Restore = Clone(restore);
+            OnWriteRestore?.Invoke();
+        }
         public void ClearRestore() => Restore = null;
         private static AntigravityRestore Clone(AntigravityRestore restore) => restore with { Original = restore.Original?.ToArray() };
     }
