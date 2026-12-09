@@ -489,7 +489,7 @@ public sealed partial class FlyoutWindow : Window
     // PointerPressed instead of Tapped: rapid clicks make the gesture
     // recognizer classify every second click as a double-tap, which never
     // raises Tapped — presses always count. The provider travels through
-    // Tag="{x:Bind}" because ItemsRepeater never sets DataContext, and
+    // Tag="{x:Bind}" so the handler does not depend on DataContext, and
     // expansion is toggled in place (INotifyPropertyChanged + OneWay
     // bindings) so nothing is re-templated.
     private void OnProviderHeaderPressed(object sender, PointerRoutedEventArgs e)
