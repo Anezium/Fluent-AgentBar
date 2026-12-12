@@ -143,6 +143,7 @@ public sealed partial class SettingsWindow : Window
 
         bool usesApiKey = AppConfigStore.IsProvider(profile, "opencodego");
         bool isPlugin = AppConfigStore.IsPluginProvider(profile.Provider);
+        bool isGemini = AppConfigStore.IsProvider(profile, "gemini");
         Button loginButton = new()
         {
             MinWidth = 72,
@@ -150,8 +151,8 @@ public sealed partial class SettingsWindow : Window
         };
         loginButton.Click += async (_, _) => await StartProfileLoginAsync(profileIndex);
 
-        Button renameButton = new() { MinWidth = 80, Content = "Rename" };
-        renameButton.Click += async (_, _) => await RenameProfileAsync(profileIndex);
+        Button editButton = new() { MinWidth = 80, Content = isGemini ? "Edit" : "Rename" };
+        editButton.Click += async (_, _) => await (isGemini ? EditGeminiProfileAsync(profileIndex) : RenameProfileAsync(profileIndex));
 
         Button removeButton = new()
         {
@@ -169,7 +170,7 @@ public sealed partial class SettingsWindow : Window
         };
         actions.Children.Add(enabledToggle);
         actions.Children.Add(loginButton);
-        actions.Children.Add(renameButton);
+        actions.Children.Add(editButton);
         actions.Children.Add(removeButton);
 
         string providerName = AppConfigStore.DisplayNameFor(profile.Provider);
@@ -178,6 +179,8 @@ public sealed partial class SettingsWindow : Window
             Header = profile.Label,
             Description = isPlugin
                 ? $"{providerName} · {PluginCredentialsSummary(profile)}"
+                : isGemini
+                    ? $"{providerName} · {GeminiProfileSettings.Email(profile) ?? "Follows the active sign-in"}"
                 : usesApiKey
                     ? $"{providerName} · {(OpenCodeGoUsageService.ReadApiKey(profile.Home) is null ? "No API key" : "API key saved")}"
                     : $"{providerName} · {AppConfigStore.ProfilePathLabel(profile.Home)}",
@@ -195,6 +198,12 @@ public sealed partial class SettingsWindow : Window
         (string provider, string label, string apiKey)? choice = await PromptForNewProfileAsync();
         if (choice is not { } newProfile)
         {
+            return;
+        }
+
+        if (newProfile.provider == "gemini")
+        {
+            await AddGeminiAccountAsync();
             return;
         }
 
@@ -281,11 +290,25 @@ public sealed partial class SettingsWindow : Window
             Visibility = Visibility.Collapsed
         };
 
+        TextBox nameBox = new()
+        {
+            PlaceholderText = "Profile name",
+            MinWidth = 280
+        };
+
+        bool IsGeminiSelected() => selectedProvider == "gemini";
+
         void UpdateToolHomeHint()
         {
             bool usesApiKey = string.Equals(selectedProvider, "opencodego", StringComparison.Ordinal);
             apiKeyBox.Visibility = usesApiKey ? Visibility.Visible : Visibility.Collapsed;
-            if (usesApiKey)
+            nameBox.Visibility = IsGeminiSelected() ? Visibility.Collapsed : Visibility.Visible;
+            if (IsGeminiSelected())
+            {
+                toolHomeHint.Text = "Import a detected Google account or sign in with another one.";
+                toolHomeHint.Visibility = Visibility.Visible;
+            }
+            else if (usesApiKey)
             {
                 toolHomeHint.Text =
                     "Paste the API key from opencode.ai/console/go. It is checked once, then kept in " +
@@ -341,7 +364,7 @@ public sealed partial class SettingsWindow : Window
 
             // Providers backed by an external tool folder hold a single login,
             // so a second profile would only duplicate the same numbers.
-            if (AppConfigStore.DefaultToolHomeFor(provider) is not null &&
+            if (provider != "gemini" && AppConfigStore.DefaultToolHomeFor(provider) is not null &&
                 config.Profiles.Any(existing => AppConfigStore.IsProvider(existing, provider)))
             {
                 tile.IsEnabled = false;
@@ -398,12 +421,6 @@ public sealed partial class SettingsWindow : Window
             tile.Click += (_, _) => pluginBox.SelectedIndex = -1;
         }
 
-        TextBox nameBox = new()
-        {
-            PlaceholderText = "Profile name",
-            MinWidth = 280
-        };
-
         StackPanel content = new() { Spacing = 16, MinWidth = 320 };
         content.Children.Add(tiles);
         content.Children.Add(pluginBox);
@@ -425,8 +442,9 @@ public sealed partial class SettingsWindow : Window
 
         updatePrimaryButton = () =>
         {
-            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text) &&
-                (apiKeyBox.Visibility != Visibility.Visible || !string.IsNullOrWhiteSpace(apiKeyBox.Password));
+            dialog.PrimaryButtonText = IsGeminiSelected() ? "Continue" : "Add";
+            dialog.IsPrimaryButtonEnabled = IsGeminiSelected() || (!string.IsNullOrWhiteSpace(nameBox.Text) &&
+                (apiKeyBox.Visibility != Visibility.Visible || !string.IsNullOrWhiteSpace(apiKeyBox.Password)));
         };
 
         nameBox.TextChanged += (_, _) => updatePrimaryButton();
@@ -434,7 +452,7 @@ public sealed partial class SettingsWindow : Window
         dialog.Opened += (_, _) => nameBox.Focus(FocusState.Programmatic);
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
-            string.IsNullOrWhiteSpace(nameBox.Text))
+            (!IsGeminiSelected() && string.IsNullOrWhiteSpace(nameBox.Text)))
         {
             return null;
         }
@@ -506,7 +524,9 @@ public sealed partial class SettingsWindow : Window
         ContentDialog dialog = new()
         {
             Title = "Remove profile",
-            Content = $"Remove \"{profile.Label}\" from the list? Its profile folder and login stay on disk.",
+            Content = AppConfigStore.IsProvider(profile, "gemini")
+                ? $"Remove \"{profile.Label}\" from the list? Its saved Google sign-in stays on disk."
+                : $"Remove \"{profile.Label}\" from the list? Its profile folder and login stay on disk.",
             PrimaryButtonText = "Remove",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
@@ -556,7 +576,14 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
-        if (!ProfileLoginService.StartLogin(profile, out string errorMessage, out bool antigravityLogin))
+        if (AppConfigStore.IsProvider(profile, "gemini") &&
+            (GeminiProfileSettings.Email(profile) is not null || GeminiUsageService.ResolveAntigravityBinary() is not null))
+        {
+            await AddGeminiAccountAsync(profile);
+            return;
+        }
+
+        if (!ProfileLoginService.StartLogin(profile, out string errorMessage))
         {
             await ShowMessageAsync($"Could not start {providerName} login", errorMessage);
             return;
@@ -566,8 +593,6 @@ public sealed partial class SettingsWindow : Window
         {
             "claude" => ($"{providerName} login started",
                 $"A console window should open to sign in profile \"{profile.Label}\". Refresh usage afterwards."),
-            "gemini" when antigravityLogin => ("Antigravity login started",
-                "Use the Antigravity CLI (agy) window to sign in with Google. Refresh usage afterwards."),
             "gemini" => ($"{providerName} login started",
                 "A console window should open running the Gemini CLI; it asks you to sign in on first run. " +
                 "Refresh usage afterwards."),
@@ -1034,6 +1059,8 @@ public sealed partial class SettingsWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _isClosed = true;
+        _geminiSignInCancellation?.Cancel();
         AppConfigStore.Changed -= OnConfigChanged;
         WindowsStartupService.Changed -= OnStartupChanged;
         if (ReferenceEquals(_instance, this))

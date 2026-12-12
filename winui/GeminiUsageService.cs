@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -48,6 +49,9 @@ internal sealed class GeminiUsageService : IDisposable
     // Earlier agy builds turned unsupported slash commands into model prompts,
     // which would spend quota instead of reporting it.
     private static readonly Version MinimumAntigravityVersion = new(1, 1, 11);
+    private static readonly Version StandaloneUsageVersion = new(1, 5, 22);
+    internal const string VerificationHint =
+        "Google verification required. With this account active, run 'agy usage' in a terminal, follow Google's link, then refresh.";
 
     // Google's June 2026 shutdown of Gemini CLI OAuth for consumer accounts.
     // Re-authenticating does not help, so this is a plain failure, not a login prompt.
@@ -75,6 +79,7 @@ internal sealed class GeminiUsageService : IDisposable
     private static readonly TimeSpan AccessTokenSkew = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan AntigravityVersionTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan AntigravityUsageTimeout = TimeSpan.FromSeconds(100);
+    private static readonly DateTimeOffset EarliestAntigravityReset = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     // Bounds the bundle scan so a pathological node_modules tree cannot stall a refresh.
     private const long MaximumScannedFileBytes = 64L * 1024 * 1024;
@@ -135,9 +140,11 @@ internal sealed class GeminiUsageService : IDisposable
     private readonly Func<GeminiOAuthClient?> _oauthClientResolver;
     private readonly Func<string?> _antigravityBinaryResolver;
     private readonly Func<ProcessStartInfo, CancellationToken, Task<GeminiProcessResult>> _processRunner;
-    private readonly Func<string?> _antigravityCredentialReader;
-    private readonly Func<long?> _antigravityCredentialRevision;
+    private readonly AntigravityAccountService _antigravityAccounts;
+    private readonly Func<string?>? _antigravityCredentialReader;
+    private readonly Func<long?>? _antigravityCredentialRevision;
     private readonly ConcurrentDictionary<string, GeminiUsageState> _states = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConditionalWeakTable<ProviderUsageSnapshot, ProviderUsageSnapshot> _geminiOnlySnapshots = new();
     private readonly object _oauthClientSync = new();
     private GeminiOAuthClient? _cachedOAuthClient;
     private DateTimeOffset _nextOAuthClientProbe = DateTimeOffset.MinValue;
@@ -158,20 +165,19 @@ internal sealed class GeminiUsageService : IDisposable
         Func<string?>? antigravityBinaryResolver,
         Func<ProcessStartInfo, CancellationToken, Task<GeminiProcessResult>>? processRunner,
         Func<string?>? antigravityCredentialReader = null,
-        Func<long?>? antigravityCredentialRevision = null)
+        Func<long?>? antigravityCredentialRevision = null,
+        AntigravityAccountService? antigravityAccounts = null)
     {
         _httpClient = httpClient;
         _oauthClientResolver = oauthClientResolver ?? ResolveOAuthClient;
         _antigravityBinaryResolver = antigravityBinaryResolver ?? ResolveAntigravityBinary;
         _processRunner = processRunner ?? AntigravityProbeProcess.RunAsync;
-        _antigravityCredentialReader = antigravityCredentialReader
-            ?? (() => WindowsCredentialStore.ReadGenericBlob(AntigravityCredentialTarget));
-        _antigravityCredentialRevision = antigravityCredentialRevision
-            ?? (() => WindowsCredentialStore.ReadGenericLastWritten(AntigravityCredentialTarget));
+        _antigravityAccounts = antigravityAccounts ?? AntigravityAccountService.Default;
+        _antigravityCredentialReader = antigravityCredentialReader;
+        _antigravityCredentialRevision = antigravityCredentialRevision;
     }
 
-    // The Antigravity CLI keeps {"token":{...},"auth_method":"...","id_token":"<jwt>"}
-    // in the Windows Credential Manager; the id_token names the signed-in account.
+    // Current builds store id_token_email, older builds store an id_token JWT.
     internal const string AntigravityCredentialTarget = "gemini:antigravity";
 
     internal static string? ReadAntigravityAccountEmail(string? credentialJson)
@@ -184,7 +190,7 @@ internal sealed class GeminiUsageService : IDisposable
         try
         {
             using JsonDocument document = JsonDocument.Parse(credentialJson);
-            return ExtractClaims(ReadString(document.RootElement, "id_token")).Email;
+            return ReadAntigravityAccountEmail(document.RootElement);
         }
         catch (JsonException)
         {
@@ -192,19 +198,47 @@ internal sealed class GeminiUsageService : IDisposable
         }
     }
 
+    internal static string? ReadAntigravityAccountEmail(JsonElement credential) =>
+        Trimmed(ReadString(credential, "id_token_email")) ?? Trimmed(ExtractClaims(ReadString(credential, "id_token")).Email);
+
+    public Task<ProviderUsageSnapshot> FetchAsync(
+        string home, CancellationToken cancellationToken, bool retryAntigravityLogin = false) =>
+        FetchAsync(new ProfileConfig { Provider = "gemini", Home = home }, cancellationToken, retryAntigravityLogin);
+
     public async Task<ProviderUsageSnapshot> FetchAsync(
-        string home, CancellationToken cancellationToken, bool retryAntigravityLogin = false)
+        ProfileConfig profile, CancellationToken cancellationToken, bool retryAntigravityLogin = false)
+    {
+        string? email = GeminiProfileSettings.Email(profile);
+        AntigravityAccount? requested = email is null ? null : new(email, profile.Label);
+        ProviderUsageSnapshot snapshot = await FetchCachedSnapshotAsync(profile.Home, requested, cancellationToken, retryAntigravityLogin);
+        return GeminiProfileSettings.ShowOtherModels(profile) || snapshot.Groups.All(IsGeminiGroup)
+            ? snapshot
+            : _geminiOnlySnapshots.GetValue(snapshot, static full => full with { Groups = full.Groups.Where(IsGeminiGroup).ToList() });
+    }
+
+    // Gemini CLI's legacy OAuth fallback has one unnamed group.
+    private static bool IsGeminiGroup(ProviderQuotaGroup group) => group.Name.Length == 0 ||
+        group.Name.Equals("Gemini", StringComparison.OrdinalIgnoreCase) ||
+        group.Name.StartsWith("Gemini ", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<ProviderUsageSnapshot> FetchCachedSnapshotAsync(
+        string home, AntigravityAccount? requested, CancellationToken cancellationToken, bool retryAntigravityLogin)
     {
         string normalizedHome = NormalizeHome(home);
-        GeminiUsageState state = _states.GetOrAdd(normalizedHome, _ => new GeminiUsageState());
+        string stateKey = requested is null ? normalizedHome : normalizedHome + '\0' + requested.Email;
+        GeminiUsageState state = _states.GetOrAdd(stateKey, _ => new GeminiUsageState());
 
         await state.Gate.WaitAsync(cancellationToken);
         try
         {
             DateTimeOffset now = DateTimeOffset.UtcNow;
-            long? credentialRevision = _antigravityCredentialRevision();
+            // Temporary swaps rewrite the live revision. Named accounts only
+            // invalidate their own cache/backoff after an import or sign-in.
+            long? credentialRevision = requested is null
+                ? await ReadLiveRevisionAsync(cancellationToken)
+                : _antigravityAccounts.ReadSignInRevision(requested.Email);
             if (credentialRevision != state.AntigravityCredentialRevision ||
-                (retryAntigravityLogin && state.AntigravityLoginRequired))
+                (retryAntigravityLogin && (state.AntigravityLoginRequired || state.LastFailureMessage == VerificationHint)))
             {
                 state.AntigravityCredentialRevision = credentialRevision;
                 state.AntigravityLoginRequired = false;
@@ -221,6 +255,11 @@ internal sealed class GeminiUsageService : IDisposable
 
             if (now < state.NextAllowedFetch)
             {
+                if (state.LastFailureMessage == VerificationHint)
+                {
+                    throw new ProviderLoginRequiredException(VerificationHint);
+                }
+
                 ProviderUsageSnapshot? cached = CachedSnapshotWithinFallbackWindow(state, now);
                 if (cached is not null)
                 {
@@ -233,7 +272,7 @@ internal sealed class GeminiUsageService : IDisposable
 
             try
             {
-                ProviderUsageSnapshot snapshot = await FetchSnapshotAsync(normalizedHome, state, cancellationToken);
+                ProviderUsageSnapshot snapshot = await FetchSnapshotAsync(normalizedHome, requested, state, cancellationToken);
                 state.CachedSnapshot = snapshot;
                 state.LastSuccessfulFetch = DateTimeOffset.UtcNow;
                 state.NextAllowedFetch = DateTimeOffset.MinValue;
@@ -245,8 +284,12 @@ internal sealed class GeminiUsageService : IDisposable
             {
                 throw;
             }
-            catch (ProviderLoginRequiredException)
+            catch (ProviderLoginRequiredException ex)
             {
+                if (ex.Message == VerificationHint)
+                {
+                    RegisterFailure(state, ex);
+                }
                 // The stored credentials are dead; a stale snapshot would hide that.
                 state.CachedSnapshot = null;
                 state.AccessToken = null;
@@ -288,16 +331,17 @@ internal sealed class GeminiUsageService : IDisposable
     // cannot produce a report.
     private async Task<ProviderUsageSnapshot> FetchSnapshotAsync(
         string home,
+        AntigravityAccount? requested,
         GeminiUsageState state,
         CancellationToken cancellationToken)
     {
         string? antigravityBinary = _antigravityBinaryResolver();
-        bool hasGeminiCredentials = File.Exists(Path.Combine(home, CredentialsFileName));
+        bool hasGeminiCredentials = requested is null && File.Exists(Path.Combine(home, CredentialsFileName));
         Exception? antigravityFailure = null;
 
         if (!string.IsNullOrWhiteSpace(antigravityBinary))
         {
-            if (state.AntigravityLoginRequired || state.AntigravityCredentialRevision is null)
+            if (requested is null && (state.AntigravityLoginRequired || state.AntigravityCredentialRevision is null))
             {
                 antigravityFailure = new ProviderLoginRequiredException(AntigravityLoginRequiredMessage);
             }
@@ -305,15 +349,21 @@ internal sealed class GeminiUsageService : IDisposable
             {
                 try
                 {
-                    ProviderUsageSnapshot snapshot =
-                        await FetchAntigravitySnapshotAsync(antigravityBinary, cancellationToken);
-                    state.AntigravityCredentialRevision = _antigravityCredentialRevision();
+                    (ProviderUsageSnapshot snapshot, long? revision) =
+                        await FetchAntigravitySnapshotAsync(antigravityBinary, requested, cancellationToken);
+                    if (requested is null)
+                    {
+                        state.AntigravityCredentialRevision = revision;
+                    }
                     return snapshot;
                 }
                 catch (ProviderLoginRequiredException ex)
                 {
-                    state.AntigravityLoginRequired = true;
-                    state.AntigravityCredentialRevision = _antigravityCredentialRevision();
+                    if (requested is null)
+                    {
+                        state.AntigravityLoginRequired = true;
+                        state.AntigravityCredentialRevision = await ReadLiveRevisionAsync(cancellationToken);
+                    }
                     antigravityFailure = ex;
                 }
                 catch (Exception ex) when (hasGeminiCredentials && !cancellationToken.IsCancellationRequested)
@@ -325,7 +375,9 @@ internal sealed class GeminiUsageService : IDisposable
 
         if (!hasGeminiCredentials)
         {
-            throw antigravityFailure ?? new ProviderLoginRequiredException(NoUsableSourceMessage);
+            throw antigravityFailure ?? new ProviderLoginRequiredException(requested is null
+                ? NoUsableSourceMessage
+                : "Install the Antigravity CLI (agy) to refresh quota for this account.");
         }
 
         try
@@ -344,8 +396,9 @@ internal sealed class GeminiUsageService : IDisposable
 
     // MARK: Antigravity CLI
 
-    private async Task<ProviderUsageSnapshot> FetchAntigravitySnapshotAsync(
+    private async Task<(ProviderUsageSnapshot Snapshot, long? Revision)> FetchAntigravitySnapshotAsync(
         string binary,
+        AntigravityAccount? requested,
         CancellationToken cancellationToken)
     {
         // The CLI is run from a throwaway directory so it never picks up a real
@@ -364,18 +417,31 @@ internal sealed class GeminiUsageService : IDisposable
                 AntigravityVersionTimeout,
                 cancellationToken);
 
-            EnsureSupportedAntigravityVersion(version.StandardOutput);
+            Version installed = EnsureSupportedAntigravityVersion(version.StandardOutput);
+            if (version.ExitCode != 0)
+            {
+                throw new InvalidOperationException("Could not check the Antigravity CLI version.");
+            }
 
-            GeminiProcessResult report = await RunAntigravityAsync(
+            Task<GeminiProcessResult> RunUsageAsync(CancellationToken token) => RunAntigravityAsync(
                 binary,
                 workingDirectory,
-                ["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"],
+                installed >= StandaloneUsageVersion
+                    ? ["usage", "--json"]
+                    : ["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"],
                 AntigravityUsageTimeout,
-                cancellationToken);
+                token);
 
-            ProviderUsageSnapshot snapshot = ParseAntigravityUsageReport(report.StandardOutput);
-            string? email = ReadAntigravityAccountEmailSafely();
-            return string.IsNullOrWhiteSpace(email) ? snapshot : snapshot with { Email = email };
+            AntigravityUsageResult usage = requested is null && _antigravityCredentialRevision is not null
+                ? new(await RunUsageAsync(cancellationToken), ReadAntigravityAccountEmailSafely(), _antigravityCredentialRevision())
+                : await _antigravityAccounts.RunUsageAsync(requested, RunUsageAsync, cancellationToken);
+            ProviderUsageSnapshot snapshot = ParseAntigravityUsageReport(usage.Report.StandardOutput);
+            if (usage.Report.ExitCode != 0)
+            {
+                throw new InvalidOperationException("The Antigravity CLI exited with an error.");
+            }
+
+            return (snapshot with { Email = usage.Email ?? string.Empty }, usage.Revision);
         }
         finally
         {
@@ -383,11 +449,15 @@ internal sealed class GeminiUsageService : IDisposable
         }
     }
 
+    private Task<long?> ReadLiveRevisionAsync(CancellationToken token) => _antigravityCredentialRevision is { } read
+        ? Task.FromResult(read())
+        : _antigravityAccounts.ReadLiveRevisionAsync(token);
+
     private string? ReadAntigravityAccountEmailSafely()
     {
         try
         {
-            return ReadAntigravityAccountEmail(_antigravityCredentialReader());
+            return ReadAntigravityAccountEmail(_antigravityCredentialReader?.Invoke());
         }
         catch (Exception ex)
         {
@@ -442,6 +512,7 @@ internal sealed class GeminiUsageService : IDisposable
         if (result.ExitCode != 0 || result.TimedOut || string.IsNullOrWhiteSpace(result.StandardOutput))
         {
             string diagnostic = result.StandardError + "\n" + result.StandardOutput;
+            ThrowIfVerificationRequired(diagnostic);
             if (IsLoginRequiredMessage(diagnostic))
             {
                 throw new ProviderLoginRequiredException(AntigravityLoginRequiredMessage);
@@ -458,7 +529,7 @@ internal sealed class GeminiUsageService : IDisposable
             : result;
     }
 
-    internal static void EnsureSupportedAntigravityVersion(string version)
+    internal static Version EnsureSupportedAntigravityVersion(string version)
     {
         Match match = AntigravityVersionPattern.Match(version.Trim());
         if (!match.Success ||
@@ -470,10 +541,23 @@ internal sealed class GeminiUsageService : IDisposable
                 $"Antigravity usage reports require agy {MinimumAntigravityVersion} or later.");
         }
 
-        if (new Version(major, minor, patch) < MinimumAntigravityVersion)
+        Version installed = new(major, minor, patch);
+        if (installed < MinimumAntigravityVersion)
         {
             throw new ProviderUpdateRequiredException(
                 $"Antigravity usage reports require agy {MinimumAntigravityVersion} or later. Run 'agy update', then refresh.");
+        }
+
+        return installed;
+    }
+
+    private static void ThrowIfVerificationRequired(string diagnostic)
+    {
+        if (diagnostic.Contains("verify your account", StringComparison.OrdinalIgnoreCase) ||
+            diagnostic.Contains("account verification required", StringComparison.OrdinalIgnoreCase))
+        {
+            // Never expose the CLI's personal verification URL in the flyout or logs.
+            throw new ProviderLoginRequiredException(VerificationHint);
         }
     }
 
@@ -485,7 +569,8 @@ internal sealed class GeminiUsageService : IDisposable
         string? status = ReadString(root, "status");
         if (!string.Equals(status, "SUCCESS", StringComparison.Ordinal))
         {
-            string error = ReadString(root, "error") ?? $"status {status ?? "unknown"}";
+            string error = ReadString(root, "error") ?? string.Empty;
+            ThrowIfVerificationRequired(error);
             if (IsLoginRequiredMessage(error))
             {
                 throw new ProviderLoginRequiredException(AntigravityLoginRequiredMessage);
@@ -496,7 +581,10 @@ internal sealed class GeminiUsageService : IDisposable
                 throw new ProviderUpdateRequiredException(AntigravityUpdateRequiredMessage);
             }
 
-            throw new InvalidOperationException($"The Antigravity CLI usage report failed: {error}");
+            // CLI diagnostics may contain credential material. Keep only a known status code.
+            throw new InvalidOperationException(error.Contains("(code 503)", StringComparison.Ordinal)
+                ? "The Antigravity CLI usage service is unavailable (503)."
+                : "The Antigravity CLI usage report failed.");
         }
 
         if (!root.TryGetProperty("command", out JsonElement command) ||
@@ -518,8 +606,7 @@ internal sealed class GeminiUsageService : IDisposable
         // taskbar widget's primary and secondary bars.
         groups = groups
             .OrderBy(group => string.Equals(group.Name, GeminiModelsGroupName, StringComparison.OrdinalIgnoreCase)
-                ? 0
-                : 1)
+                ? 0 : IsGeminiGroup(group) ? 1 : 2)
             .ToList();
 
         string plan = ReadString(data, "tier") ?? ReadString(data, "plan") ?? AntigravityPlan;
@@ -576,7 +663,8 @@ internal sealed class GeminiUsageService : IDisposable
                 continue;
             }
 
-            string? bucketId = Trimmed(ReadString(bucket, "bucket_id") ?? ReadString(bucket, "id"));
+            string? bucketId = Trimmed(ReadString(bucket, "bucket_id") ?? ReadString(bucket, "id")
+                ?? ReadString(bucket, "name") ?? ReadString(bucket, "window"));
             if (bucketId is null)
             {
                 continue;
@@ -598,6 +686,10 @@ internal sealed class GeminiUsageService : IDisposable
                 ?? bucketId;
             string window = ReadString(bucket, "window") ?? string.Empty;
             DateTimeOffset? resetAt = ParseTimestamp(ReadString(bucket, "reset_time"));
+            if (resetAt < EarliestAntigravityReset)
+            {
+                resetAt = null;
+            }
 
             if (string.Equals(window, "5h", StringComparison.OrdinalIgnoreCase) ||
                 bucketId.EndsWith("-5h", StringComparison.OrdinalIgnoreCase))

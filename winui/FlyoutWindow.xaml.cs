@@ -34,7 +34,7 @@ public sealed partial class FlyoutWindow : Window
     private RectInt32 _resizeFrom;
     private RectInt32 _resizeTarget;
     private DateTimeOffset _resizeAnimationStart;
-    private bool _isSwitchingCodexProfile;
+    private bool _isSwitchingProfile;
     private bool _heightUpdatePending;
     private bool _pendingHeightAnimation;
     private IntPtr _anchorTaskbarHwnd;
@@ -44,9 +44,9 @@ public sealed partial class FlyoutWindow : Window
     public IReadOnlyList<ProviderUsage> Providers { get; private set; } = MockUsageData.CreateProviders();
     public string LastRefreshText { get; private set; } = "Last refresh --";
     public string IntervalText { get; private set; } = "Refresh interval 5 min";
-    public string CodexSwitchStatusText { get; private set; } = string.Empty;
-    public Visibility CodexSwitchStatusVisibility =>
-        string.IsNullOrWhiteSpace(CodexSwitchStatusText) ? Visibility.Collapsed : Visibility.Visible;
+    public string AccountSwitchStatusText { get; private set; } = string.Empty;
+    public Visibility AccountSwitchStatusVisibility =>
+        string.IsNullOrWhiteSpace(AccountSwitchStatusText) ? Visibility.Collapsed : Visibility.Visible;
 
     public FlyoutWindow(UsageService usageService)
     {
@@ -116,7 +116,7 @@ public sealed partial class FlyoutWindow : Window
     private void ShowNoActivateCore()
     {
         RefreshConfigBindings();
-        SetCodexSwitchStatus(string.Empty, animate: false);
+        SetAccountSwitchStatus(string.Empty, animate: false);
         StopCloseAnimation();
         _isClosing = false;
         _mouseWasDown = true;
@@ -675,25 +675,34 @@ public sealed partial class FlyoutWindow : Window
         SettingsWindow.ShowInstance();
     }
 
-    private async void OnCodexSwitchClick(object sender, RoutedEventArgs e)
+    private async void OnAccountSwitchClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: ProfileUsage profile } ||
-            !profile.CanSwitchCodexAccount ||
-            _isSwitchingCodexProfile)
+            !profile.CanSwitchAccount ||
+            _isSwitchingProfile)
         {
             return;
         }
 
-        await SwitchCodexProfileAsync(profile);
+        await SwitchProfileAsync(profile);
     }
 
-    private async Task SwitchCodexProfileAsync(ProfileUsage profile)
+    private async Task SwitchProfileAsync(ProfileUsage profile)
     {
-        _isSwitchingCodexProfile = true;
-        SetCodexSwitchStatus($"Switching Codex to \"{profile.Label}\"...", animate: true);
+        _isSwitchingProfile = true;
+        string provider = AppConfigStore.DisplayNameFor(profile.Provider);
+        SetAccountSwitchStatus($"Switching {provider} to \"{profile.Label}\"...", animate: true);
 
         try
         {
+            if (profile.IsGeminiProfile)
+            {
+                await AntigravityAccountService.Default.SelectAsync(profile.Email);
+                SetAccountSwitchStatus($"New Antigravity sessions will use \"{profile.Label}\".", animate: true);
+                await _usageService.FetchAsync();
+                return;
+            }
+
             ProfileConfig profileConfig = new()
             {
                 Provider = "codex",
@@ -709,22 +718,22 @@ public sealed partial class FlyoutWindow : Window
             string openText = result.CodexOpened
                 ? " Codex reopened."
                 : $" Codex account switched, but reopen failed: {result.OpenError}";
-            SetCodexSwitchStatus($"Switched to \"{result.ProfileLabel}\".{processText}{openText}", animate: true);
+            SetAccountSwitchStatus($"Switched to \"{result.ProfileLabel}\".{processText}{openText}", animate: true);
             await _usageService.FetchAsync();
         }
         catch (Exception ex)
         {
-            SetCodexSwitchStatus($"Codex switch failed: {ex.Message}", animate: true);
+            SetAccountSwitchStatus($"{provider} switch failed: {ex.Message}", animate: true);
         }
         finally
         {
-            _isSwitchingCodexProfile = false;
+            _isSwitchingProfile = false;
         }
     }
 
-    private void SetCodexSwitchStatus(string text, bool animate)
+    private void SetAccountSwitchStatus(string text, bool animate)
     {
-        CodexSwitchStatusText = text;
+        AccountSwitchStatusText = text;
         Bindings.Update();
         QueueFlyoutHeightUpdate(animate);
     }

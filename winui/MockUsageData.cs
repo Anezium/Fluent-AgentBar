@@ -325,6 +325,8 @@ public sealed record ProfileUsage(
     public string Home { get; init; } = string.Empty;
     public bool HasCodexAuth { get; init; }
     public bool IsActiveCodexAccount { get; init; }
+    internal bool IsActiveGeminiAccount { get; init; }
+    internal bool HasGeminiSelection { get; init; }
     public DateTimeOffset? PrimaryResetAt { get; init; }
     public DateTimeOffset? WeeklyResetAt { get; init; }
     public bool HasPrimaryQuota { get; init; } = true;
@@ -344,27 +346,31 @@ public sealed record ProfileUsage(
     public string WeeklyText => IsAvailable && HasWeeklyQuota
         ? $"{Math.Clamp(WeeklyPercent, 0, 100)}%"
         : "--";
+    internal string CachedUsageHint { get; init; } = string.Empty;
     public string UsageStatusText => IsAvailable
-        ? string.Empty
+        ? CachedUsageHint
         : StatusHint.Length > 0
             ? StatusHint
             : Plan.Contains("Login Required", StringComparison.OrdinalIgnoreCase)
                 ? "Sign in again from Settings to restore usage."
                 : "Usage unavailable. Refresh, then sign in again if it persists.";
-    public Visibility UsageStatusVisibility => IsAvailable
+    public Visibility UsageStatusVisibility => UsageStatusText.Length == 0
         ? Visibility.Collapsed
         : Visibility.Visible;
     public Brush AccentBrush => new SolidColorBrush(AccentColor);
     public bool IsCodexProfile => AppConfigStore.NormalizeProvider(Provider) == "codex";
-    public bool CanSwitchCodexAccount => IsCodexProfile && HasCodexAuth && !IsActiveCodexAccount;
-    public Visibility CodexSwitchVisibility => IsCodexProfile && HasCodexAuth
+    internal bool IsGeminiProfile => AppConfigStore.NormalizeProvider(Provider) == "gemini";
+    internal bool IsSelected => IsGeminiProfile ? IsActiveGeminiAccount : IsCodexProfile && IsActiveCodexAccount;
+    private bool HasSelection => IsGeminiProfile ? HasGeminiSelection : IsCodexProfile && HasCodexAuth;
+    public bool CanSwitchAccount => HasSelection && !IsSelected;
+    public Visibility AccountSwitchVisibility => HasSelection || IsSelected
         ? Visibility.Visible
         : Visibility.Collapsed;
-    public string CodexSwitchText => IsActiveCodexAccount ? "Active" : "Switch";
-    public string CodexSwitchGlyph => IsActiveCodexAccount ? "\uE73E" : "\uE8AB";
-    public string CodexSwitchTooltip => IsActiveCodexAccount
-        ? "This Codex account is active"
-        : $"Switch Codex to {Label}";
+    public string AccountSwitchText => IsSelected ? "Active" : "Switch";
+    public string AccountSwitchGlyph => IsSelected ? "\uE73E" : "\uE8AB";
+    public string AccountSwitchTooltip => IsSelected
+        ? $"This {AppConfigStore.DisplayNameFor(Provider)} account is active"
+        : IsGeminiProfile ? $"Use {Label} for new Antigravity sessions" : $"Switch Codex to {Label}";
 
     public IReadOnlyList<QuotaGroupUsage> DisplayQuotaGroups
     {
@@ -544,81 +550,31 @@ internal static class MockUsageData
             (byte)Math.Round((b1 + m) * 255));
     }
 
-    public static ProfileUsage PrimaryProfile => CreatePrimaryProfile(AppConfigStore.Load());
-
-    public static ProfileUsage CreatePrimaryProfile(AppConfig config)
-    {
-        ProfileConfig profile = config.Profiles.FirstOrDefault(profile =>
-                AppConfigStore.IsProvider(profile, "codex") && profile.Enabled)
-            ?? config.Profiles.FirstOrDefault(profile => AppConfigStore.IsProvider(profile, "codex"))
-            ?? config.Profiles.First();
-        return new ProfileUsage(profile.Label, string.Empty, "Pro", 72, 54, true, CodexAccentColor)
-        {
-            Provider = profile.Provider,
-            Home = profile.Home,
-            HasCodexAuth = CodexAccountSwitchService.HasProfileAuth(profile),
-            IsActiveCodexAccount = CodexAccountSwitchService.IsActiveProfile(profile)
-        };
-    }
-
     public static ProfileUsage CreateUnavailableProfile(ProfileConfig profile)
     {
-        return new ProfileUsage(profile.Label, string.Empty, string.Empty, 0, 0, false, AccentColorFor(profile.Provider))
+        string email = AppConfigStore.IsProvider(profile, "gemini") ? GeminiProfileSettings.Email(profile) ?? string.Empty : string.Empty;
+        return new ProfileUsage(profile.Label, email, string.Empty, 0, 0, false, AccentColorFor(profile.Provider))
         {
             Provider = profile.Provider,
             Home = profile.Home,
             HasPrimaryQuota = false,
             HasWeeklyQuota = false,
-            HasCodexAuth = CodexAccountSwitchService.HasProfileAuth(profile),
-            IsActiveCodexAccount = CodexAccountSwitchService.IsActiveProfile(profile)
+            HasCodexAuth = AppConfigStore.IsProvider(profile, "codex") && CodexAccountSwitchService.HasProfileAuth(profile),
+            IsActiveCodexAccount = AppConfigStore.IsProvider(profile, "codex") && CodexAccountSwitchService.IsActiveProfile(profile)
         };
     }
 
     public static IReadOnlyList<ProviderUsage> CreateProviders(AppConfig config)
     {
-        List<ProfileUsage> codexProfiles = config.Profiles
-            .Where(profile => AppConfigStore.IsProvider(profile, "codex") && profile.Enabled)
-            .Select((profile, index) => new ProfileUsage(
-                profile.Label,
-                string.Empty,
-                index == 0 ? "Pro" : "Team",
-                index == 0 ? 72 : 43,
-                index == 0 ? 54 : 61,
-                true,
-                CodexAccentColor)
+        // Never show example balances or sign-in errors while the first probes are pending.
+        return config.Profiles.Where(profile => profile.Enabled)
+            .GroupBy(profile => AppConfigStore.NormalizeProvider(profile.Provider))
+            .Select(group =>
             {
-                Provider = profile.Provider,
-                Home = profile.Home,
-                HasCodexAuth = CodexAccountSwitchService.HasProfileAuth(profile),
-                IsActiveCodexAccount = CodexAccountSwitchService.IsActiveProfile(profile)
-            })
-            .ToList();
-        if (codexProfiles.Count == 0)
-        {
-            codexProfiles.Add(CreatePrimaryProfile(config));
-        }
-
-        List<ProviderUsage> providers =
-        [
-            new ProviderUsage("Codex", "C", codexProfiles)
-        ];
-
-        List<ProfileUsage> claudeProfiles = config.Profiles
-            .Where(profile => AppConfigStore.IsProvider(profile, "claude") && profile.Enabled)
-            .Select(profile => new ProfileUsage("Personal", string.Empty, "Pro", 88, 76, true, ClaudeAccentColor) with
-            {
-                Label = profile.Label,
-                Provider = profile.Provider,
-                Home = profile.Home
-            })
-            .ToList();
-
-        if (claudeProfiles.Count > 0)
-        {
-            providers.Add(new ProviderUsage("Claude", "A", claudeProfiles));
-        }
-
-        return providers;
+                string name = AppConfigStore.DisplayNameFor(group.Key);
+                return new ProviderUsage(name, name.Length > 0 ? name[..1] : "?", group.Select(profile =>
+                    CreateUnavailableProfile(profile) with { StatusHint = "Checking usage…" }).ToList());
+            }).ToList();
     }
 
     public static IReadOnlyList<ProviderUsage> CreateProviders()
