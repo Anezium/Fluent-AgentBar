@@ -59,7 +59,7 @@ read the state of the installed tool, so their home is that tool's own directory
 | --- | --- | --- |
 | Codex | `CODEX_HOME`, by default `%APPDATA%\Fluent AgentBar\profiles\<profile>`; accounts and quotas come from `codex app-server` | `codex login` in a hidden console, which opens the browser flow |
 | Claude | `CLAUDE_CONFIG_DIR`, by default `%USERPROFILE%\.claude` for the first profile and `%APPDATA%\Fluent AgentBar\profiles\claude-<profile>` afterwards | `claude /login` in a visible console |
-| Gemini | `agy -p /usage` with the live or saved Antigravity sign-in for each account. Profiles without an email still follow the live sign-in and can fall back to `%USERPROFILE%\.gemini\oauth_creds.json` for supported Workspace accounts. | In **Settings → Add profile → Gemini**, import a detected account or choose **Sign in with another Google account**. |
+| Gemini | `agy usage --json` on Antigravity 1.5.22 and later, or `agy -p /usage` on older supported versions. Profiles without an email follow the live sign-in and can fall back to `%USERPROFILE%\.gemini\oauth_creds.json` for supported Workspace accounts. | In **Settings → Add profile → Gemini**, import a detected account or choose **Sign in with another Google account**. |
 | Cursor | `%APPDATA%\Cursor\auth.json` written by the `cursor-agent` CLI, or the session stored by the Cursor desktop app in `state.vscdb`; the freshest unexpired token wins | `cursor-agent login` in a visible console when the CLI is installed, otherwise opens <https://cursor.com/dashboard> and you sign in inside the Cursor app |
 | Grok Build | `%USERPROFILE%\.grok`, written by the Grok CLI | `grok login` in a visible console; install the CLI from <https://x.ai/cli> (the published `install.sh` is macOS/Linux only) |
 | OpenCode Go | the API key from <https://opencode.ai/console/go>, pasted when the profile is added and kept in Windows Credential Manager; quotas come from `GET https://opencode.ai/zen/go/v1/usage` | **API key** replaces the key (it is checked before it is saved) |
@@ -74,6 +74,18 @@ AgentBar shares the Windows user-encrypted account files in
 `%LOCALAPPDATA%\agy-accounts\accounts` with the `agy-account` rotation script.
 It restores the previously active Antigravity sign-in after a temporary switch.
 Removing a profile leaves its saved account available for import again.
+
+With the optional local manager at `%LOCALAPPDATA%\agy-accounts\agy-account.ps1`,
+choose **Switch** beside a saved Gemini account or right-click the widget and
+select **Switch Gemini account**. **Active** identifies the account for new
+Antigravity sessions. A switch waits for any temporary quota check to finish.
+If Google requests verification, select the affected account, run `agy usage`
+in a terminal, follow Google's verification link and click **Refresh**.
+The flyout shows only the quota windows the provider reports.
+
+If Claude limits usage checks, the flyout shows the next retry time and the
+last reading for the same sign-in when available. A 429 alone does not require
+signing in again.
 
 OpenCode Go shows its rolling 5-hour, weekly and monthly windows. Its token
 history and cost come from opencode's local store

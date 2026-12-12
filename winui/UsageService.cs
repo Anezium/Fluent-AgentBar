@@ -230,6 +230,24 @@ public sealed class UsageService : IDisposable
 
         if (profiles.Count > 0)
         {
+            if (provider == "gemini" && profiles.Any(p => !string.IsNullOrEmpty(p.Email)))
+            {
+                try
+                {
+                    AntigravitySelection selection = await AntigravityAccountService.Default.SelectionAsync(cancellationToken);
+                    profiles = profiles.Select(p => p with
+                    {
+                        IsActiveGeminiAccount = AntigravityAccountService.SameEmail(selection.ActiveEmail, p.Email),
+                        HasGeminiSelection = selection.Selectable.Contains(p.Email)
+                    }).ToList();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A missing switcher must never hide valid quota readings.
+                    Debug.WriteLine(ex.GetType().Name);
+                }
+            }
+
             IReadOnlyList<DailyTokenStats>? history = MergeDailyHistory(profiles);
             providers.Add(new ProviderUsage(AppConfigStore.DisplayNameFor(provider), badge, profiles)
             {
@@ -311,6 +329,11 @@ public sealed class UsageService : IDisposable
         catch (ProviderLoginRequiredException ex)
         {
             ProviderDiagnostics.Record(profile.Provider, profile.Label, ex);
+            if (ex.Message == GeminiUsageService.VerificationHint)
+            {
+                return Unavailable(profile, accent, "Verify") with { StatusHint = ex.Message };
+            }
+
             return AppConfigStore.IsPluginProvider(profile.Provider) || AppConfigStore.IsProvider(profile, "gemini")
                 ? Unavailable(profile, accent, "Login Required") with { StatusHint = ex.Message }
                 : Unavailable(profile, accent, "Login Required");

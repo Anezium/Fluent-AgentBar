@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -19,13 +20,16 @@ internal interface IAntigravityLoginSession : IDisposable
 
 internal sealed record AntigravityUsageResult(GeminiProcessResult Report, string? Email, long? Revision = null);
 
+internal sealed record AntigravitySelection(string? ActiveEmail, IReadOnlySet<string> Selectable);
+
 // Every app-owned agy session uses the same slot, including legacy no-email profiles.
 // Keep it exclusive until the child has stopped and the original has been restored.
 internal sealed class AntigravityAccountService(
     IAntigravityCredentialStore credentials,
     IAntigravityAccountStore accounts,
     string mutexName,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    Func<string, Task>? selectAccount = null)
 {
     private static readonly TimeSpan LoginTimeout = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan LoginPollInterval = TimeSpan.FromSeconds(2);
@@ -42,6 +46,70 @@ internal sealed class AntigravityAccountService(
 
     internal Task RecoverAsync(CancellationToken token = default) =>
         WithSlotAsync(_ => Task.FromResult(true), token);
+
+    private static readonly string AccountHelper = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy-accounts", "agy-account.ps1");
+
+    // Sample the selection only after any temporary quota probe has restored the user's account.
+    internal Task<AntigravitySelection> SelectionAsync(CancellationToken token) => WithSlotAsync(_ =>
+    {
+        HashSet<string> selectable = new(StringComparer.OrdinalIgnoreCase);
+        if (selectAccount is not null || File.Exists(AccountHelper))
+        {
+            selectable.UnionWith(accounts.List().Select(account => account.Email));
+        }
+
+        return Task.FromResult(new AntigravitySelection(ReadLiveEmail(), selectable));
+    }, token);
+
+    internal Task SelectAsync(string email, CancellationToken token = default) => WithSlotAsync(async operationToken =>
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            throw new InvalidOperationException("Choose a named Gemini profile in Settings.");
+        }
+
+        if (SameEmail(email, ReadLiveEmail()))
+        {
+            return false;
+        }
+
+        // Resolve the installed manager's alias by email, never from an editable display label.
+        AntigravityAccount account = accounts.List().FirstOrDefault(item => SameEmail(item.Email, email))
+            ?? throw new InvalidOperationException("Sign in to this Gemini profile again from Settings.");
+        operationToken.ThrowIfCancellationRequested();
+        await (selectAccount ?? SelectWithManagerAsync)(account.Label).ConfigureAwait(false);
+        if (!SameEmail(email, ReadLiveEmail()))
+        {
+            throw new InvalidOperationException("Antigravity did not confirm the requested account. Refresh and retry.");
+        }
+
+        AdvanceSignInRevision(account.Email);
+        return true;
+    }, token);
+
+    private static async Task SelectWithManagerAsync(string alias)
+    {
+        if (!File.Exists(AccountHelper) || string.IsNullOrWhiteSpace(alias) || alias.StartsWith('-') ||
+            alias.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || alias.Contains('[') || alias.Contains(']'))
+        {
+            throw new InvalidOperationException("The selected account is unavailable in agy-account.");
+        }
+
+        ProcessStartInfo start = new(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-File", AccountHelper, "use", alias }
+        };
+        // Once started, wait for the manager to finish before releasing the shared slot.
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("Could not start agy-account.");
+        await process.WaitForExitAsync().ConfigureAwait(false);
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException("agy-account failed. Check this Gemini account in Settings.");
+        }
+    }
 
     internal async Task StopAsync()
     {

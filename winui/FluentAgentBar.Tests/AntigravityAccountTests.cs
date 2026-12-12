@@ -19,6 +19,57 @@ public sealed class AntigravityAccountTests
         ]}}}
         """;
 
+    [Fact]
+    public async Task Selection_WaitsForTemporaryProbeAndUsesManagerAlias()
+    {
+        Fixture fixture = new();
+        fixture.Credential.Live = Blob(Original);
+        fixture.Snapshots.Save(Alternate, Blob(Alternate));
+        List<string> selected = [];
+        AntigravityAccountService service = new(fixture.Credential, fixture.Snapshots,
+            @"Local\FluentAgentBar.Test." + Guid.NewGuid().ToString("N"), selectAccount: alias =>
+            {
+                selected.Add(alias);
+                fixture.Credential.Live = Blob(Alternate);
+                return Task.CompletedTask;
+            });
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task probe = service.RunUsageAsync(Alternate, async token =>
+        {
+            started.SetResult();
+            await finish.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+            return new GeminiProcessResult(0, UsageReport);
+        }, default);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Task<AntigravitySelection> selection = service.SelectionAsync(default);
+        Assert.False(selection.IsCompleted);
+        finish.SetResult();
+        await probe;
+        Assert.Equal(Original.Email, (await selection).ActiveEmail);
+        Assert.Contains(Alternate.Email, (await selection).Selectable);
+        await service.SelectAsync(Alternate.Email.ToUpperInvariant());
+        await service.SelectAsync(Alternate.Email);
+        Assert.Equal(Alternate.Label, Assert.Single(selected));
+        Assert.Equal(Alternate.Email, (await service.SelectionAsync(default)).ActiveEmail);
+        Assert.Equal(1, service.ReadSignInRevision(Alternate.Email));
+        Assert.Null(fixture.Snapshots.Restore);
+    }
+
+    [Fact]
+    public async Task Selection_RejectsMissingAndUnconfirmedAccounts()
+    {
+        Fixture fixture = new();
+        fixture.Credential.Live = Blob(Original);
+        fixture.Snapshots.Save(Alternate, Blob(Alternate));
+        AntigravityAccountService service = new(fixture.Credential, fixture.Snapshots,
+            @"Local\FluentAgentBar.Test." + Guid.NewGuid().ToString("N"), selectAccount: _ => Task.CompletedTask);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SelectAsync(External.Email));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SelectAsync(Alternate.Email));
+        Assert.Equal(Original.Email, (await service.SelectionAsync(default)).ActiveEmail);
+        Assert.Equal(0, service.ReadSignInRevision(Alternate.Email));
+    }
+
     [Theory]
     [InlineData("success")]
     [InlineData("failure")]

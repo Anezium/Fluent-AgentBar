@@ -384,6 +384,54 @@ public sealed class GeminiUsageServiceTests
     }
 
     [Fact]
+    public async Task ModernUsage_MasksVerificationLinkAndAllowsManualRetry()
+    {
+        string home = CreateTempDirectory();
+        try
+        {
+            int calls = 0;
+            using GeminiUsageService service = CreateService("agy.exe", processRunner: (info, _) =>
+            {
+                if (info.ArgumentList.Contains("--version"))
+                {
+                    return Task.FromResult(new GeminiProcessResult(0, "1.5.22"));
+                }
+
+                Assert.Equal(["usage", "--json"], info.ArgumentList);
+                calls++;
+                return Task.FromResult(calls == 1
+                    ? new GeminiProcessResult(1, "", "Verify your account to continue. https://example.test/private")
+                    : new GeminiProcessResult(0, AntigravityUsageReport.Replace("Gemini Models", "Gemini Pro")));
+            });
+
+            for (int i = 0; i < 2; i++)
+            {
+                var error = await Assert.ThrowsAsync<ProviderLoginRequiredException>(() => service.FetchAsync(home, default));
+                Assert.Contains("verification", error.Message);
+                Assert.DoesNotContain("private", error.Message);
+            }
+
+            Assert.Equal(1, calls);
+            Assert.Equal("Gemini Pro", Assert.Single((await service.FetchAsync(home, default, true)).Groups).Name);
+            Assert.Equal(2, calls);
+        }
+        finally
+        {
+            TryDeleteDirectory(home);
+        }
+    }
+
+    [Fact]
+    public void VerificationHint_DoesNotIncludeRawDiagnostics()
+    {
+        var error = Assert.Throws<ProviderLoginRequiredException>(() =>
+            GeminiUsageService.ParseAntigravityUsageReport(
+                """{"status":"ERROR","error":"Please verify your account in your browser: https://example.test/private"}"""));
+        Assert.Contains("verification", error.Message);
+        Assert.DoesNotContain("private", error.Message);
+    }
+
+    [Fact]
     public void ParseAntigravityUsageReport_WhenCliIsOutdated_RequiresUpdate()
     {
         const string report = """
