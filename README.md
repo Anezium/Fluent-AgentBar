@@ -103,6 +103,26 @@ models, $15 for premium ones; a week is half of it), and the API only returns
 percentages. AgentBar converts them with the allowance implied by the model mix
 in the last 30 days of local opencode history, or $60 when there is none.
 
+### Use the active Gemini account in T3 Code on Windows
+
+T3 Code normally keeps a separate Google sign-in. To have one Antigravity
+provider follow **Switch** in AgentBar, set it up once on the same PC.
+
+1. Install the x64 .NET 8 runtime and the Antigravity CLI at its standard path,
+   `%LOCALAPPDATA%\agy\bin\agy.exe`. Use a T3 provider signed in via **Google account**.
+2. Keep the release's entire `T3Antigravity` folder in a stable location outside
+   the CLI directory. In **Settings → Providers → Antigravity → Binary path**,
+   select the `agy.exe` inside that folder. Leave other providers unchanged.
+3. Use **Switch** in AgentBar. New agent sessions use the selected Windows
+   account. For an existing thread, finish the current turn and use **Restart
+   agent session** to pick up the change. T3's quota display can lag until
+   the next provider refresh.
+
+The launcher passes the T3 profile and conversations through to the local CLI.
+It waits for AgentBar's temporary quota checks and lets the CLI read the
+Windows sign-in directly. It does not import credentials into T3. Clearing
+**Binary path** restores T3's default behavior.
+
 ### CodexBar plugin providers
 
 The other providers (OpenRouter, xAI, DeepInfra, ElevenLabs, Perplexity, Notion,

@@ -41,8 +41,8 @@ internal sealed class AntigravityAccountService(
         new WindowsAntigravityCredentialStore(),
         new AntigravityAccountStore(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy-accounts", "accounts"),
-            Path.Combine(AppConfigStore.ConfigDirectory, "agy-swap-restore.bin")),
-        @"Local\FluentAgentBar.AgyCredentialSwap");
+            Path.Combine(AppConfigStore.ConfigDirectory, AntigravitySlot.RestoreFile)),
+        AntigravitySlot.MutexName);
 
     internal Task RecoverAsync(CancellationToken token = default) =>
         WithSlotAsync(_ => Task.FromResult(true), token);

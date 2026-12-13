@@ -22,5 +22,6 @@
   <ItemGroup>
     <ProjectReference Include="..\FluentAgentBar.csproj" />
     <ProjectReference Include="..\WpfTaskbarWidget\WpfTaskbarWidget.csproj" />
+    <ProjectReference Include="..\..\tools\T3Antigravity\T3Antigravity.csproj" />
   </ItemGroup>
 </Project>
