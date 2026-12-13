@@ -46,14 +46,14 @@ public sealed class GeminiUsageServiceTests
                   "name": "Weekly Limit Remaining",
                   "window": "weekly",
                   "remaining_fraction": 1,
-                  "reset_time": "2026-09-22T08:29:20Z"
+                  "reset_time": "1970-01-01T00:00:00Z"
                 },
                 {
                   "id": "3p-5h",
                   "name": "Five Hour Limit Remaining",
                   "window": "5h",
                   "remaining_fraction": 1,
-                  "reset_time": "2026-09-15T13:29:20Z"
+                  "reset_time": "1999-12-31T23:59:59Z"
                 }
               ]
             }
@@ -151,7 +151,12 @@ public sealed class GeminiUsageServiceTests
                 antigravityBinary: @"C:\agy\agy.exe",
                 processRunner: AntigravityRunner("1.2.3", 0, AntigravityUsageReport));
 
-            ProviderUsageSnapshot snapshot = await service.FetchAsync(home, CancellationToken.None);
+            ProfileConfig profile = new() { Provider = "gemini", Home = home };
+            ProviderUsageSnapshot hidden = await service.FetchAsync(profile, CancellationToken.None);
+            Assert.Equal("Gemini Models", Assert.Single(hidden.Groups).Name);
+
+            GeminiProfileSettings.SetShowOtherModels(profile, true);
+            ProviderUsageSnapshot snapshot = await service.FetchAsync(profile, CancellationToken.None);
 
             Assert.Equal("Antigravity", snapshot.Plan);
             Assert.Equal(string.Empty, snapshot.Email);
@@ -172,6 +177,7 @@ public sealed class GeminiUsageServiceTests
             Assert.Equal("Claude and GPT models", thirdParty.Name);
             Assert.Equal(["5h", "Weekly"], thirdParty.Windows.Select(window => window.Label));
             Assert.Equal([100, 100], thirdParty.Windows.Select(window => window.RemainingPercent));
+            Assert.All(thirdParty.Windows, window => Assert.Null(window.ResetAt));
         }
         finally
         {
@@ -375,6 +381,54 @@ public sealed class GeminiUsageServiceTests
     public void EnsureSupportedAntigravityVersion_RejectsUnreadableVersions(string version)
     {
         Assert.Throws<InvalidOperationException>(() => GeminiUsageService.EnsureSupportedAntigravityVersion(version));
+    }
+
+    [Fact]
+    public async Task ModernUsage_MasksVerificationLinkAndAllowsManualRetry()
+    {
+        string home = CreateTempDirectory();
+        try
+        {
+            int calls = 0;
+            using GeminiUsageService service = CreateService("agy.exe", processRunner: (info, _) =>
+            {
+                if (info.ArgumentList.Contains("--version"))
+                {
+                    return Task.FromResult(new GeminiProcessResult(0, "1.5.22"));
+                }
+
+                Assert.Equal(["usage", "--json"], info.ArgumentList);
+                calls++;
+                return Task.FromResult(calls == 1
+                    ? new GeminiProcessResult(1, "", "Verify your account to continue. https://example.test/private")
+                    : new GeminiProcessResult(0, AntigravityUsageReport.Replace("Gemini Models", "Gemini Pro")));
+            });
+
+            for (int i = 0; i < 2; i++)
+            {
+                var error = await Assert.ThrowsAsync<ProviderLoginRequiredException>(() => service.FetchAsync(home, default));
+                Assert.Contains("verification", error.Message);
+                Assert.DoesNotContain("private", error.Message);
+            }
+
+            Assert.Equal(1, calls);
+            Assert.Equal("Gemini Pro", Assert.Single((await service.FetchAsync(home, default, true)).Groups).Name);
+            Assert.Equal(2, calls);
+        }
+        finally
+        {
+            TryDeleteDirectory(home);
+        }
+    }
+
+    [Fact]
+    public void VerificationHint_DoesNotIncludeRawDiagnostics()
+    {
+        var error = Assert.Throws<ProviderLoginRequiredException>(() =>
+            GeminiUsageService.ParseAntigravityUsageReport(
+                """{"status":"ERROR","error":"Please verify your account in your browser: https://example.test/private"}"""));
+        Assert.Contains("verification", error.Message);
+        Assert.DoesNotContain("private", error.Message);
     }
 
     [Fact]

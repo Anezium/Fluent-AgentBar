@@ -16,6 +16,7 @@ internal sealed class ClaudeUsageService : IDisposable
     private const string ClaudeCodeOAuthTokenEnvironmentVariable = "CLAUDE_CODE_OAUTH_TOKEN";
     private const string ClaudeBeta = "oauth-2025-04-20";
     private const string UserAgent = "claude-code/2.0 (external, swbar)";
+    private const string RateLimitHint = "Claude is limiting usage checks (429).";
     private const string DefaultFullOAuthScopes =
         "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 
@@ -24,11 +25,12 @@ internal sealed class ClaudeUsageService : IDisposable
     private static readonly TimeSpan MaximumBackoff = TimeSpan.FromMinutes(30);
 
     private readonly HttpClient _httpClient;
+    private readonly string? _retryDirectory;
     private readonly Func<string?> _readEnvironmentOAuthToken;
     private readonly ConcurrentDictionary<string, ClaudeUsageState> _states = new(StringComparer.OrdinalIgnoreCase);
 
     public ClaudeUsageService()
-        : this(new HttpClient(), ReadEnvironmentOAuthToken)
+        : this(new HttpClient(), ReadEnvironmentOAuthToken, AppConfigStore.ConfigDirectory)
     {
     }
 
@@ -37,16 +39,17 @@ internal sealed class ClaudeUsageService : IDisposable
     {
     }
 
-    internal ClaudeUsageService(HttpClient httpClient, Func<string?> readEnvironmentOAuthToken)
+    internal ClaudeUsageService(HttpClient httpClient, Func<string?> readEnvironmentOAuthToken, string? retryDirectory = null)
     {
         _httpClient = httpClient;
+        _retryDirectory = retryDirectory;
         _readEnvironmentOAuthToken = readEnvironmentOAuthToken;
     }
 
     public async Task<ProfileUsage> FetchAsync(string configDir, CancellationToken cancellationToken)
     {
         string normalizedConfigDir = NormalizeConfigDirectory(configDir);
-        ClaudeUsageState state = _states.GetOrAdd(normalizedConfigDir, _ => new ClaudeUsageState());
+        ClaudeUsageState state = _states.GetOrAdd(normalizedConfigDir, CreateState);
         string credentialsPath = Path.Combine(normalizedConfigDir, ".credentials.json");
         EnsureAccountEmail(state, normalizedConfigDir);
         string? environmentAccessToken = NormalizeToken(_readEnvironmentOAuthToken());
@@ -54,7 +57,7 @@ internal sealed class ClaudeUsageService : IDisposable
         bool hasCredentialsFile = File.Exists(credentialsPath);
         if (!hasCredentialsFile && string.IsNullOrWhiteSpace(environmentAccessToken))
         {
-            return Unavailable();
+            return Unavailable() with { StatusHint = "No Claude Code sign-in found. Sign in from Settings." };
         }
 
         ClaudeCredentials? credentials = null;
@@ -111,13 +114,18 @@ internal sealed class ClaudeUsageService : IDisposable
                 return ToProfile(state.CachedUsage, state.AccountEmail ?? string.Empty);
             }
 
+            if (state.RateLimitedUntil > now)
+            {
+                return DuringBackoff(state, authFingerprint);
+            }
+
             bool sameBackoffAuth = string.Equals(
                 state.BackoffAuthFingerprint,
                 authFingerprint,
                 StringComparison.Ordinal);
             if (sameBackoffAuth && now < state.NextAllowedFetch)
             {
-                return sameCachedAuth ? CachedOrUnavailableNoLock(state) : Unavailable();
+                return DuringBackoff(state, authFingerprint);
             }
         }
 
@@ -167,8 +175,9 @@ internal sealed class ClaudeUsageService : IDisposable
                 return fallbackUsage ?? Unavailable("Full Login Required");
             }
 
-            RegisterFailure(state, authFingerprint, ex.RetryAfter);
-            ProfileUsage fallback = CachedOrUnavailable(state, authFingerprint);
+            string hint = ex.RequiresLogin ? "Sign in again from Settings to restore Claude usage." : ex.Message;
+            RegisterFailure(state, authFingerprint, ex.RetryAfter, hint);
+            ProfileUsage fallback = DuringBackoff(state, authFingerprint);
             return ex.RequiresLogin && !fallback.IsAvailable
                 ? Unavailable("Login Required")
                 : fallback;
@@ -176,8 +185,9 @@ internal sealed class ClaudeUsageService : IDisposable
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
-            RegisterFailure(state, authFingerprint, null);
-            return CachedOrUnavailable(state, authFingerprint);
+            const string hint = "Claude usage could not be read. Check the connection and refresh.";
+            RegisterFailure(state, authFingerprint, null, hint);
+            return DuringBackoff(state, authFingerprint);
         }
     }
 
@@ -194,7 +204,9 @@ internal sealed class ClaudeUsageService : IDisposable
         {
             string errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
             throw new ClaudeUsageRequestException(
-                $"Claude usage request failed with HTTP {(int)response.StatusCode}.",
+                response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
+                    ? RateLimitHint
+                    : $"Claude usage request failed with HTTP {(int)response.StatusCode}.",
                 response.Headers.RetryAfter,
                 RequiresUserProfileScope: ErrorBodyRequiresUserProfileScope(errorBody),
                 RequiresLogin: response.StatusCode == System.Net.HttpStatusCode.Unauthorized);
@@ -749,6 +761,34 @@ internal sealed class ClaudeUsageService : IDisposable
         }
     }
 
+    // Keep only the retry deadline for this profile directory, never the account or the response.
+    internal static string RetryFile(string directory, string configDir) =>
+        Path.Combine(directory, "claude-retry-" + Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(configDir.ToUpperInvariant())))[..16] + ".txt");
+
+    private ClaudeUsageState CreateState(string configDir)
+    {
+        ClaudeUsageState state = new();
+        if (_retryDirectory is null)
+        {
+            return state;
+        }
+
+        state.RetryPath = RetryFile(_retryDirectory, configDir);
+        try
+        {
+            if (File.Exists(state.RetryPath) &&
+                DateTimeOffset.TryParseExact(File.ReadAllText(state.RetryPath).Trim(), "O", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out DateTimeOffset retry) && retry > DateTimeOffset.UtcNow)
+            {
+                state.RateLimitedUntil = state.NextAllowedFetch = retry;
+                state.FailureHint = RateLimitHint;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return state;
+    }
+
     private static void RegisterSuccess(ClaudeUsageState state, ClaudeUsageSnapshot usage, string authFingerprint)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -766,7 +806,8 @@ internal sealed class ClaudeUsageService : IDisposable
     private static void RegisterFailure(
         ClaudeUsageState state,
         string authFingerprint,
-        RetryConditionHeaderValue? retryAfterHeader)
+        RetryConditionHeaderValue? retryAfterHeader,
+        string hint = "")
     {
         TimeSpan retryAfter = GetRetryAfterDelay(retryAfterHeader);
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -774,8 +815,21 @@ internal sealed class ClaudeUsageService : IDisposable
         lock (state.Sync)
         {
             state.BackoffAuthFingerprint = authFingerprint;
+            state.FailureHint = hint;
             TimeSpan delay = retryAfter > state.FailureBackoff ? retryAfter : state.FailureBackoff;
             state.NextAllowedFetch = now + delay;
+            if (hint == RateLimitHint)
+            {
+                state.RateLimitedUntil = state.NextAllowedFetch;
+                if (state.RetryPath is not null)
+                {
+                    try
+                    {
+                        File.WriteAllText(state.RetryPath, state.NextAllowedFetch.ToString("O", CultureInfo.InvariantCulture));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
             state.FailureBackoff = TimeSpan.FromMinutes(Math.Min(
                 state.FailureBackoff.TotalMinutes * 2,
                 MaximumBackoff.TotalMinutes));
@@ -803,21 +857,29 @@ internal sealed class ClaudeUsageService : IDisposable
         return TimeSpan.Zero;
     }
 
+    private static ProfileUsage DuringBackoff(ClaudeUsageState state, string authFingerprint)
+    {
+        lock (state.Sync)
+        {
+            string hint = $"{state.FailureHint} Next check after {state.NextAllowedFetch.LocalDateTime:t}.";
+            if (state.CachedUsage is not null &&
+                string.Equals(state.CachedUsageAuthFingerprint, authFingerprint, StringComparison.Ordinal))
+            {
+                return CachedOrUnavailableNoLock(state) with
+                {
+                    CachedUsageHint = $"Last read {state.LastSuccessfulFetch.LocalDateTime:g}. {hint}"
+                };
+            }
+
+            return Unavailable() with { StatusHint = hint };
+        }
+    }
+
     private static ProfileUsage CachedOrUnavailable(ClaudeUsageState state)
     {
         lock (state.Sync)
         {
             return CachedOrUnavailableNoLock(state);
-        }
-    }
-
-    private static ProfileUsage CachedOrUnavailable(ClaudeUsageState state, string authFingerprint)
-    {
-        lock (state.Sync)
-        {
-            return string.Equals(state.CachedUsageAuthFingerprint, authFingerprint, StringComparison.Ordinal)
-                ? CachedOrUnavailableNoLock(state)
-                : Unavailable();
         }
     }
 
@@ -1531,6 +1593,9 @@ internal sealed class ClaudeUsageService : IDisposable
         public string? RefreshedCredentialsSourceRefreshToken;
         public string? CachedUsageAuthFingerprint;
         public string? BackoffAuthFingerprint;
+        public string FailureHint = string.Empty;
+        public string? RetryPath;
+        public DateTimeOffset RateLimitedUntil;
         public DateTimeOffset LastSuccessfulFetch = DateTimeOffset.MinValue;
         public DateTimeOffset NextAllowedFetch = DateTimeOffset.MinValue;
         public TimeSpan FailureBackoff = InitialBackoff;
