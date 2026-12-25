@@ -544,6 +544,43 @@ public sealed class ClaudeUsageServiceTests
         Assert.Equal(91, group.Windows[1].RemainingPercent);
     }
 
+    [Theory]
+    [InlineData("[]", 1)]
+    [InlineData("""
+        [{ "kind": "weekly_scoped", "group": "weekly", "percent": 1,
+           "scope": { "model": { "id": null, "display_name": "Fable" } } }]
+        """, 2)]
+    public async Task FetchAsync_WhenFiveHourIsNull_ShowsOnlyTheWeeklyWindow(string limits, int groupCount)
+    {
+        ProfileUsage usage = await FetchUsageAsync($$"""
+        {
+          "five_hour": null,
+          "seven_day": { "utilization": 60.0, "resets_at": "2026-12-26T15:00:00+00:00" },
+          "limits": {{limits}}
+        }
+        """);
+
+        Assert.True(usage.IsAvailable);
+        Assert.False(usage.HasPrimaryQuota);
+        Assert.Equal("--", usage.RemainingText);
+        Assert.Equal(40, usage.WeeklyPercent);
+        Assert.Null(usage.PrimaryResetAt);
+
+        Assert.Equal(groupCount, usage.DisplayQuotaGroups.Count);
+        QuotaWindowUsage window = Assert.Single(usage.DisplayQuotaGroups[0].Windows);
+        Assert.Equal("Weekly", window.Label);
+        Assert.Equal(40, window.RemainingPercent);
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenEveryWindowIsNull_IsUnavailable()
+    {
+        ProfileUsage usage = await FetchUsageAsync("""{ "five_hour": null, "seven_day": null }""");
+
+        Assert.False(usage.IsAvailable);
+        Assert.Contains("no quota window", usage.StatusHint);
+    }
+
     private static async Task<ProfileUsage> FetchUsageAsync(string responseJson)
     {
         string configDir = CreateTempDirectory();
