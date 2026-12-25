@@ -375,8 +375,15 @@ internal sealed class ClaudeUsageService : IDisposable
             throw new ClaudeUsageRequestException("Claude usage response is missing seven_day.");
         }
 
-        int remainingPercent = ClampPercent(100 - ReadUtilizationPercent(fiveHour));
-        int weeklyPercent = ClampPercent(100 - ReadUtilizationPercent(sevenDay));
+        // A null window means the plan does not have that limit: verified Ultra
+        // accounts have no 5-hour limit and get "five_hour": null.
+        int? remainingPercent = ReadRemainingPercent(fiveHour);
+        int? weeklyPercent = ReadRemainingPercent(sevenDay);
+        if (remainingPercent is null && weeklyPercent is null)
+        {
+            throw new ClaudeUsageRequestException("Claude usage response has no quota window.");
+        }
+
         DateTimeOffset? primaryResetAt = TryReadResetAt(fiveHour);
         DateTimeOffset? weeklyResetAt = TryReadResetAt(sevenDay);
         string plan = FindString(
@@ -834,19 +841,22 @@ internal sealed class ClaudeUsageService : IDisposable
             "Claude Code",
             email,
             usage.Plan,
-            usage.RemainingPercent,
-            usage.WeeklyPercent,
+            usage.RemainingPercent ?? 0,
+            usage.WeeklyPercent ?? 0,
             true,
             MockUsageData.ClaudeAccentColor)
         {
+            HasPrimaryQuota = usage.RemainingPercent is not null,
+            HasWeeklyQuota = usage.WeeklyPercent is not null,
             PrimaryResetAt = usage.PrimaryResetAt,
             WeeklyResetAt = usage.WeeklyResetAt,
             QuotaGroups = BuildQuotaGroups(usage)
         };
     }
 
-    // The first group stays unnamed and carries [5h, Weekly] because the taskbar
-    // widget reads windows [0] and [1] of the first group. Model-scoped weekly
+    // The first group stays unnamed and carries [5h, Weekly], minus any window the
+    // plan does not have, because the taskbar widget reads windows [0] and [1] of
+    // the first group. Model-scoped weekly
     // windows follow, one group per model, so the flyout can list them.
     private static IReadOnlyList<QuotaGroupUsage>? BuildQuotaGroups(ClaudeUsageSnapshot usage)
     {
@@ -855,25 +865,28 @@ internal sealed class ClaudeUsageService : IDisposable
             return null;
         }
 
-        List<QuotaGroupUsage> groups =
-        [
-            new QuotaGroupUsage(
-                string.Empty,
-                [
-                    new QuotaWindowUsage(
-                        "5h",
-                        usage.RemainingPercent,
-                        true,
-                        usage.PrimaryResetAt,
-                        MockUsageData.ClaudeAccentColor),
-                    new QuotaWindowUsage(
-                        "Weekly",
-                        usage.WeeklyPercent,
-                        true,
-                        usage.WeeklyResetAt,
-                        MockUsageData.ClaudeAccentColor)
-                ])
-        ];
+        List<QuotaWindowUsage> windows = [];
+        if (usage.RemainingPercent is { } remainingPercent)
+        {
+            windows.Add(new QuotaWindowUsage(
+                "5h",
+                remainingPercent,
+                true,
+                usage.PrimaryResetAt,
+                MockUsageData.ClaudeAccentColor));
+        }
+
+        if (usage.WeeklyPercent is { } weeklyPercent)
+        {
+            windows.Add(new QuotaWindowUsage(
+                "Weekly",
+                weeklyPercent,
+                true,
+                usage.WeeklyResetAt,
+                MockUsageData.ClaudeAccentColor));
+        }
+
+        List<QuotaGroupUsage> groups = [new QuotaGroupUsage(string.Empty, windows)];
 
         foreach (ClaudeScopedWeeklyLimit limit in scopedLimits)
         {
@@ -968,6 +981,13 @@ internal sealed class ClaudeUsageService : IDisposable
             HasPrimaryQuota = false,
             HasWeeklyQuota = false
         };
+    }
+
+    private static int? ReadRemainingPercent(JsonElement window)
+    {
+        return window.ValueKind == JsonValueKind.Null
+            ? null
+            : ClampPercent(100 - ReadUtilizationPercent(window));
     }
 
     private static double ReadUtilizationPercent(JsonElement element)
@@ -1509,8 +1529,8 @@ internal sealed class ClaudeUsageService : IDisposable
     }
 
     private sealed record ClaudeUsageSnapshot(
-        int RemainingPercent,
-        int WeeklyPercent,
+        int? RemainingPercent,
+        int? WeeklyPercent,
         string Plan,
         DateTimeOffset? PrimaryResetAt = null,
         DateTimeOffset? WeeklyResetAt = null,
