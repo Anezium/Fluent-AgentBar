@@ -578,7 +578,8 @@ public sealed class ClaudeUsageServiceTests
         ProfileUsage usage = await FetchUsageAsync("""{ "five_hour": null, "seven_day": null }""");
 
         Assert.False(usage.IsAvailable);
-        Assert.Contains("no quota window", usage.StatusHint);
+        Assert.False(usage.HasPrimaryQuota);
+        Assert.False(usage.HasWeeklyQuota);
     }
 
     private static async Task<ProfileUsage> FetchUsageAsync(string responseJson)
