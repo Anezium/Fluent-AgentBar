@@ -16,8 +16,7 @@ internal sealed class ProfileConfig
     public string Label { get; set; } = "Main";
     public string Home { get; set; } = AppConfigStore.DefaultCodexProfileHome;
     public bool Enabled { get; set; } = true;
-    // Plain (non-secret) settings for CodexBar plugin providers, keyed by the
-    // plugin's setting key. Secrets stay in the Credential Manager.
+    // Plain (non-secret) settings for provider profiles. Secrets are stored separately.
     public Dictionary<string, string>? Settings { get; set; }
 }
 
@@ -76,8 +75,7 @@ internal static class AppConfigStore
 
     internal static string DefaultClaudeProfileHome => "%USERPROFILE%\\.claude";
 
-    // Gemini CLI, Cursor and Grok Build keep a single local login each; the
-    // profile Home points at that tool's state directory.
+    // Legacy Gemini CLI, Cursor and Grok Build use their own tool state directory.
     internal static string DefaultGeminiHome => "%USERPROFILE%\\.gemini";
 
     internal static string DefaultCursorHome => "%APPDATA%\\Cursor";

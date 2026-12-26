@@ -10,6 +10,39 @@ namespace FluentAgentBar.Tests;
 public sealed class ClaudeUsageServiceTests
 {
     [Fact]
+    public async Task RateLimit_HasRetryHintAndDoesNotTriggerAnotherProbe()
+    {
+        string home = CreateTempDirectory();
+        try
+        {
+            int calls = 0;
+            using ClaudeUsageService service = new(CreateHttpClient(_ =>
+            {
+                calls++;
+                HttpResponseMessage response = JsonResponse("private", HttpStatusCode.TooManyRequests);
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(8));
+                return Task.FromResult(response);
+            }), () => "fake", home);
+            for (int i = 0; i < 2; i++)
+            {
+                ProfileUsage usage = await service.FetchAsync(home, default);
+                Assert.False(usage.IsAvailable);
+                Assert.Contains("429", usage.UsageStatusText);
+                Assert.Contains("Next check", usage.UsageStatusText);
+                Assert.DoesNotContain("private", usage.UsageStatusText);
+            }
+            using ClaudeUsageService restarted = new(CreateHttpClient(_ =>
+                throw new InvalidOperationException("Unexpected retry")), () => "fake", home);
+            Assert.Contains("429", (await restarted.FetchAsync(home, default)).UsageStatusText);
+            Assert.Equal(1, calls);
+        }
+        finally
+        {
+            TryDeleteDirectory(home);
+        }
+    }
+
+    [Fact]
     public async Task FetchAsync_WhenRefreshSucceeds_PersistsNewCredentialsAndPreservesUnknownFields()
     {
         string configDir = CreateTempDirectory();

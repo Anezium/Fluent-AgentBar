@@ -79,9 +79,9 @@
                             Margin="0,4,0,0"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Style="{ThemeResource CaptionTextBlockStyle}"
-                            Text="{x:Bind CodexSwitchStatusText}"
+                            Text="{x:Bind AccountSwitchStatusText}"
                             TextWrapping="Wrap"
-                            Visibility="{x:Bind CodexSwitchStatusVisibility}" />
+                            Visibility="{x:Bind AccountSwitchStatusVisibility}" />
                     </StackPanel>
 
                     <TextBlock
@@ -225,6 +225,8 @@
                                                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                                             <TextBlock
                                                                 Style="{ThemeResource BodyTextBlockStyle}"
+                                                                TextTrimming="CharacterEllipsis"
+                                                                ToolTipService.ToolTip="{x:Bind Label}"
                                                                 Text="{x:Bind Label}" />
                                                             <TextBlock
                                                                 Grid.Column="1"
@@ -237,21 +239,21 @@
                                                                 MinWidth="68"
                                                                 Height="28"
                                                                 Padding="8,2"
-                                                                Click="OnCodexSwitchClick"
-                                                                IsEnabled="{x:Bind CanSwitchCodexAccount}"
+                                                                Click="OnAccountSwitchClick"
+                                                                IsEnabled="{x:Bind CanSwitchAccount}"
                                                                 Tag="{x:Bind}"
-                                                                ToolTipService.ToolTip="{x:Bind CodexSwitchTooltip}"
-                                                                Visibility="{x:Bind CodexSwitchVisibility}">
+                                                                ToolTipService.ToolTip="{x:Bind AccountSwitchTooltip}"
+                                                                Visibility="{x:Bind AccountSwitchVisibility}">
                                                                 <StackPanel
                                                                     HorizontalAlignment="Center"
                                                                     Orientation="Horizontal"
                                                                     Spacing="6">
                                                                     <FontIcon
                                                                         FontSize="12"
-                                                                        Glyph="{x:Bind CodexSwitchGlyph}" />
+                                                                        Glyph="{x:Bind AccountSwitchGlyph}" />
                                                                     <TextBlock
                                                                         Style="{ThemeResource CaptionTextBlockStyle}"
-                                                                        Text="{x:Bind CodexSwitchText}" />
+                                                                        Text="{x:Bind AccountSwitchText}" />
                                                                 </StackPanel>
                                                             </Button>
                                                         </Grid>

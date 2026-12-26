@@ -35,6 +35,15 @@ public partial class App : Application
         }
 
         _singleInstanceService = startup.Service;
+        try
+        {
+            await AntigravityAccountService.Default.RecoverAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Antigravity credential recovery failed: {ex.GetType().Name}");
+        }
+
         WindowsStartupService.TrySyncRegisteredExecutable();
         AppConfigStore.StartExternalChangeWatch();
         _usageService = new UsageService();
@@ -123,7 +132,7 @@ public partial class App : Application
         widget.Closed -= OnTaskbarWidgetClosed;
     }
 
-    private void OnExitRequested(object? sender, EventArgs e)
+    private async void OnExitRequested(object? sender, EventArgs e)
     {
         if (_exiting)
         {
@@ -133,8 +142,9 @@ public partial class App : Application
         _exiting = true;
         StopTaskbarReconcileTimer();
         StopWidgetRecoveryTimer();
-        _usageService?.Dispose();
         SettingsWindow.CloseInstance();
+        await AntigravityAccountService.Default.StopAsync();
+        _usageService?.Dispose();
         _flyoutWindow?.Close();
         CloseTaskbarWidgets();
         Exit();
