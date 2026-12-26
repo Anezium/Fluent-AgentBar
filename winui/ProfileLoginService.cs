@@ -16,10 +16,9 @@ internal static class ProfileLoginService
 
     internal const string GeminiCliDocsUrl = "https://github.com/google-gemini/gemini-cli";
 
-    public static bool StartLogin(ProfileConfig profile, out string errorMessage, out bool antigravityLogin)
+    public static bool StartLogin(ProfileConfig profile, out string errorMessage)
     {
         errorMessage = string.Empty;
-        antigravityLogin = false;
 
         try
         {
@@ -32,22 +31,13 @@ internal static class ProfileLoginService
                 return TryStart(cursorStartInfo, out errorMessage);
             }
 
-            if (string.Equals(provider, "gemini", StringComparison.Ordinal))
+            // Antigravity login is coordinated separately with quota refreshes.
+            if (string.Equals(provider, "gemini", StringComparison.Ordinal) && !IsOnPath("gemini"))
             {
-                string? agy = GeminiUsageService.ResolveAntigravityBinary();
-                if (agy is not null)
-                {
-                    antigravityLogin = true;
-                    return TryStart(CreateAntigravityLoginStartInfo(agy), out errorMessage);
-                }
-
-                if (!IsOnPath("gemini"))
-                {
-                    errorMessage =
-                        "Install the Antigravity CLI (agy) for a personal Google account, " +
-                        $"or the Gemini CLI ({GeminiCliDocsUrl}) for a supported Workspace account.";
-                    return false;
-                }
+                errorMessage =
+                    "Install the Antigravity CLI (agy) for a personal Google account, " +
+                    $"or the Gemini CLI ({GeminiCliDocsUrl}) for a supported Workspace account.";
+                return false;
             }
 
             if (string.Equals(provider, "grok", StringComparison.Ordinal) && !IsOnPath("grok"))
@@ -140,6 +130,39 @@ internal static class ProfileLoginService
         UseShellExecute = true,
         WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
     };
+
+    internal static IAntigravityLoginSession StartAntigravityLogin(string binary) => new AntigravityLoginSession(
+        Process.Start(CreateAntigravityLoginStartInfo(binary))
+            ?? throw new InvalidOperationException("The Antigravity login process did not start."));
+
+    private sealed class AntigravityLoginSession(Process process) : IAntigravityLoginSession
+    {
+        public bool HasExited => process.HasExited;
+
+        public void Dispose()
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    try
+                    {
+                        // Stop the owned console, leaving the user's browser alone.
+                        process.Kill();
+                    }
+                    catch (InvalidOperationException) when (process.HasExited)
+                    {
+                    }
+
+                    process.WaitForExit();
+                }
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+    }
 
     internal static ProcessStartInfo CreateCursorLoginStartInfo(string cursorHome)
     {

@@ -61,6 +61,11 @@ if (Test-Path $zipPath) {
 
 New-Item -ItemType Directory -Force $artifactRoot | Out-Null
 Copy-Item -Path $releaseBin -Destination $artifactDir -Recurse
+$launcherDir = Join-Path $artifactDir "T3Antigravity"
+dotnet publish tools\T3Antigravity -c $configuration -r $runtime --self-contained false -o $launcherDir
+if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $launcherDir "agy.exe"))) {
+    throw "T3 Antigravity launcher publish failed"
+}
 Compress-Archive -Path (Join-Path $artifactDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 
 Get-Item (Join-Path $artifactDir "FluentAgentBar.exe"), $zipPath |
