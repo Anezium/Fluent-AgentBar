@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace FluentAgentBar;
@@ -11,6 +13,7 @@ internal static class WindowsCredentialStore
 {
     private const uint CredTypeGeneric = 1;
     private const uint CredPersistLocalMachine = 2;
+    private const int ErrorNotFound = 1168;
 
     internal static bool WriteGenericSecret(string targetName, string secret)
     {
@@ -19,11 +22,27 @@ internal static class WindowsCredentialStore
             return false;
         }
 
-        // UTF-8 so ReadGenericBlob reads it back unchanged.
         byte[] blob = Encoding.UTF8.GetBytes(secret);
+        try
+        {
+            return WriteGenericBlob(targetName, Environment.UserName, blob);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(blob);
+        }
+    }
+
+    internal static bool WriteGenericBlob(string targetName, string userName, byte[] blob)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
         IntPtr blobPtr = Marshal.AllocHGlobal(blob.Length);
         IntPtr targetPtr = Marshal.StringToHGlobalUni(targetName);
-        IntPtr userPtr = Marshal.StringToHGlobalUni(Environment.UserName);
+        IntPtr userPtr = Marshal.StringToHGlobalUni(userName);
         try
         {
             Marshal.Copy(blob, 0, blobPtr, blob.Length);
@@ -40,61 +59,79 @@ internal static class WindowsCredentialStore
         }
         finally
         {
+            ClearBlob(blobPtr, blob.Length);
             Marshal.FreeHGlobal(blobPtr);
             Marshal.FreeHGlobal(targetPtr);
             Marshal.FreeHGlobal(userPtr);
         }
     }
 
-    internal static void DeleteGeneric(string targetName)
+    internal static bool DeleteGeneric(string targetName) => OperatingSystem.IsWindows() &&
+        (CredDeleteW(targetName, CredTypeGeneric, 0) || Marshal.GetLastWin32Error() == ErrorNotFound);
+
+    internal static string? ReadGenericBlob(string targetName)
     {
-        if (OperatingSystem.IsWindows())
+        try
         {
-            CredDeleteW(targetName, CredTypeGeneric, 0);
+            byte[]? blob = ReadGenericBlobBytes(targetName);
+            if (blob is null || blob.Length == 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                return DecodeBlob(blob);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(blob);
+            }
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 
-    internal static string? ReadGenericBlob(string targetName)
+    // Swaps must distinguish a missing entry from a failed read before modifying it.
+    internal static byte[]? ReadGenericBlobBytes(string targetName)
     {
         if (!OperatingSystem.IsWindows())
         {
             return null;
         }
 
-        IntPtr credentialPtr = IntPtr.Zero;
+        if (!CredReadW(targetName, CredTypeGeneric, 0, out IntPtr credentialPtr))
+        {
+            int error = Marshal.GetLastWin32Error();
+            return error == ErrorNotFound ? null : throw new Win32Exception(error, "Could not read Windows credentials.");
+        }
+
+        Credential credential = Marshal.PtrToStructure<Credential>(credentialPtr);
         try
         {
-            if (!CredReadW(targetName, CredTypeGeneric, 0, out credentialPtr) || credentialPtr == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            Credential credential = Marshal.PtrToStructure<Credential>(credentialPtr);
-            if (credential.CredentialBlobSize == 0 || credential.CredentialBlob == IntPtr.Zero)
-            {
-                return null;
-            }
-
             byte[] blob = new byte[credential.CredentialBlobSize];
-            Marshal.Copy(credential.CredentialBlob, blob, 0, blob.Length);
+            if (blob.Length > 0)
+            {
+                Marshal.Copy(credential.CredentialBlob, blob, 0, blob.Length);
+            }
 
-            // Generic blobs are opaque bytes; the tools we read store UTF-8 JSON,
-            // but PowerShell-written entries are UTF-16LE, so sniff for NULs.
-            string text = Encoding.UTF8.GetString(blob);
-            return text.Contains('\0') ? Encoding.Unicode.GetString(blob) : text;
-        }
-        catch (Exception)
-        {
-            return null;
+            return blob;
         }
         finally
         {
-            if (credentialPtr != IntPtr.Zero)
-            {
-                CredFree(credentialPtr);
-            }
+            ClearBlob(credential.CredentialBlob, checked((int)credential.CredentialBlobSize));
+            CredFree(credentialPtr);
         }
     }
+
+    internal static string DecodeBlob(byte[] blob) => Array.IndexOf(blob, (byte)0) >= 0
+        ? Encoding.Unicode.GetString(blob).TrimStart('\ufeff').TrimEnd('\0')
+        : Encoding.UTF8.GetString(blob).TrimStart('\ufeff');
+
+    private static unsafe void ClearBlob(IntPtr blob, int length) =>
+        CryptographicOperations.ZeroMemory(new Span<byte>(blob.ToPointer(), length));
 
     // Detect account sign-in, replacement, or removal without copying the credential blob.
     internal static long? ReadGenericLastWritten(string targetName)

@@ -20,6 +20,7 @@ internal sealed class TaskbarWidgetHost : IDisposable
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly DispatcherQueueTimer _cycleTimer;
     private readonly Dictionary<string, ProfileConfig> _switchProfiles = [];
+    private readonly Dictionary<string, string> _geminiSelections = [];
     private WpfTaskbarWidgetController? _controller;
     private int _cycleIndex;
     private bool _closed;
@@ -254,6 +255,21 @@ internal sealed class TaskbarWidgetHost : IDisposable
             }
         }
 
+        _geminiSelections.Clear();
+        List<WidgetMenuEntry> geminiChildren = [];
+        foreach (ProfileUsage row in _usageService.Providers.SelectMany(p => p.Profiles)
+                     .Where(p => p.IsGeminiProfile && (p.HasGeminiSelection || p.IsSelected)))
+        {
+            string command = $"switch-gemini:{geminiChildren.Count}";
+            geminiChildren.Add(new WidgetMenuEntry(command,
+                row.IsSelected ? $"{row.Label} (active)" : row.Label,
+                row.AccountSwitchGlyph, IsEnabled: row.CanSwitchAccount));
+            if (row.CanSwitchAccount)
+            {
+                _geminiSelections[command] = row.Email;
+            }
+        }
+
         return
         [
             new WidgetMenuEntry(RefreshCommand, "Refresh now", "\uE72C"),
@@ -262,6 +278,8 @@ internal sealed class TaskbarWidgetHost : IDisposable
                 "Switch Codex account",
                 "\uE8AB",
                 Children: switchChildren),
+            .. geminiChildren.Count == 0 ? Array.Empty<WidgetMenuEntry>() :
+                new[] { new WidgetMenuEntry(string.Empty, "Switch Gemini account", "\uE8AB", Children: geminiChildren) },
             new WidgetMenuEntry(SettingsCommand, "Settings", "\uE713"),
             new WidgetMenuEntry(OpenConfigCommand, "Open config file", "\uE8A5"),
             WidgetMenuEntry.Separator(),
@@ -332,9 +350,28 @@ internal sealed class TaskbarWidgetHost : IDisposable
                 {
                     _ = SwitchCodexProfileFromMenuAsync(profile);
                 }
+                else if (_geminiSelections.TryGetValue(commandId, out string? email))
+                {
+                    _ = SwitchGeminiFromMenuAsync(email);
+                }
 
                 break;
         }
+    }
+
+    private async Task SwitchGeminiFromMenuAsync(string email)
+    {
+        try
+        {
+            await AntigravityAccountService.Default.SelectAsync(email);
+            await _usageService.FetchAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine(ex.GetType().Name);
+            UsageRequested?.Invoke(this, EventArgs.Empty);
+        }
+        catch (OperationCanceledException) { }
     }
 
     private async Task SwitchCodexProfileFromMenuAsync(ProfileConfig profile)
