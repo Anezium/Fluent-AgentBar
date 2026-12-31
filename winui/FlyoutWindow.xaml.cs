@@ -214,8 +214,8 @@ public sealed partial class FlyoutWindow : Window
         });
     }
 
-    // The flyout has no inner scrollbar: it grows with its content, capped to
-    // the space available above the taskbar.
+    // Measure the full content before capping the window to the monitor.
+    // The provider list scrolls within the remaining space between the two auto rows.
     private void UpdateFlyoutHeight(bool animate = false)
     {
         // Measuring before the XAML island has loaded crashes WinUI with a
@@ -464,7 +464,9 @@ public sealed partial class FlyoutWindow : Window
                 : NativeMethods.GetPrimaryTaskbarRect();
         NativeMethods.Rect monitorRect = NativeMethods.GetMonitorRectForWindow(taskbar);
         int taskbarHeight = Math.Max(0, taskbarRect.Bottom - taskbarRect.Top);
-        int maxHeight = (monitorRect.Bottom - monitorRect.Top) - taskbarHeight - (EdgeGap * 2);
+        int taskbarWidth = taskbarRect.Right - taskbarRect.Left;
+        int reservedHeight = taskbarWidth >= taskbarHeight ? taskbarHeight : 0;
+        int maxHeight = (monitorRect.Bottom - monitorRect.Top) - reservedHeight - (EdgeGap * 2);
         if (maxHeight > 0)
         {
             physicalHeight = Math.Min(physicalHeight, maxHeight);
