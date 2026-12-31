@@ -579,7 +579,7 @@ internal sealed class TaskbarWidgetWindow
     private ContextMenu CreateContextMenu()
     {
         bool dark = _state.IsDarkTaskbar;
-        ContextMenu menu = new()
+        WidgetContextMenu menu = new()
         {
             FontFamily = TextFont,
             FontSize = 12,
@@ -595,6 +595,10 @@ internal sealed class TaskbarWidgetWindow
             BorderThickness = new Thickness(1),
             Padding = new Thickness(4)
         };
+
+        menu.Resources["MenuSurface"] = menu.Background;
+        menu.Resources["MenuText"] = menu.Foreground;
+        menu.Resources["MenuStroke"] = menu.BorderBrush;
 
         foreach (WidgetMenuEntry entry in _menuEntries)
         {
